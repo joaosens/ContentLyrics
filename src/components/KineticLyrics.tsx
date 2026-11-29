@@ -29,14 +29,13 @@ export const KineticLyrics: React.FC<KineticLyricsProps> = ({ words }) => {
   return (
     <AbsoluteFill style={{ pointerEvents: 'none' }}>
       {words.map((item) => {
-        const enterStart = Math.max(0, item.startFrame - FADE_IN_FRAMES);
-        const exitEnd = item.endFrame + FADE_OUT_FRAMES;
+        const enterStart = item.startFrame - FADE_IN_FRAMES;
+        const safeEnd = Math.max(item.startFrame + 1, item.endFrame);
+        const exitEnd = safeEnd + FADE_OUT_FRAMES;
 
         if (frame < enterStart || frame > exitEnd) {
           return null;
         }
-
-        const safeEnd = Math.max(item.startFrame + 1, item.endFrame);
         const opacity = interpolate(
           frame,
           [enterStart, item.startFrame, safeEnd, exitEnd],

@@ -46,7 +46,7 @@ def generate_dreamcore_bg(output_path: Path) -> None:
             codec="libx264",
             audio=False,
             preset="ultrafast",
-            ffmpeg_params=["-pix_fmt", "yuv420p"],
+            ffmpeg_params=["-pix_fmt", "yuv420p", "-g", "15", "-movflags", "+faststart"],
             logger=None,
         )
     finally:

@@ -36,7 +36,6 @@ export const BackgroundLoop: React.FC<BackgroundLoopProps> = ({
             width: '100%',
             height: '100%',
             objectFit: 'cover',
-            filter: 'brightness(0.76) contrast(1.06) saturate(1.12)',
           }}
         />
       </Freeze>
