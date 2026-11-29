@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 export const HighlightTypeSchema = z.enum(['color', 'vfx']);
-export const VfxNameSchema = z.enum(['glow', 'glitch', 'blur']);
+export const VfxNameSchema = z.string().min(1);
 
 export const LyricHighlightSchema = z.discriminatedUnion('type', [
   z.object({

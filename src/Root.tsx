@@ -1,6 +1,6 @@
 import React from 'react';
 import { Composition } from 'remotion';
-import defaultLyricsData from '../data/lyrics.json';
+import defaultLyricsData from '../data/lyrics_payload.json';
 import { MeowvibesiaComposition } from './compositions/MeowvibesiaComposition';
 import { MeowvibesiaPropsSchema, type MeowvibesiaProps } from './types/lyrics';
 

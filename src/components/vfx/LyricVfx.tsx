@@ -106,20 +106,75 @@ export const LyricVfx: React.FC<LyricVfxProps> = ({
     );
   }
 
-  // Dreamcore 'blur' focus pulse
-  const wave = 0.5 + 0.5 * Math.sin(localFrame * 0.18);
-  const extraBlur = interpolate(wave, [0, 1], [0.8, 4.2]);
-  const spacing = interpolate(wave, [0, 1], [0.03, 0.085]);
+  if (effect === 'lens_flare') {
+    const flare = 0.5 + 0.5 * Math.sin(localFrame * 0.2);
+    const streakWidth = interpolate(flare, [0, 1], [140, 260]);
+    const streakOpacity = interpolate(flare, [0, 1], [0.45, 0.9]);
 
+    return (
+      <span style={{ position: 'relative', display: 'inline-block' }}>
+        <span
+          aria-hidden="true"
+          style={{
+            position: 'absolute',
+            left: '50%',
+            top: '50%',
+            width: streakWidth,
+            height: 6,
+            transform: 'translate(-50%, -50%)',
+            background:
+              'linear-gradient(90deg, rgba(255,255,255,0) 0%, rgba(255,235,245,0.95) 50%, rgba(255,255,255,0) 100%)',
+            filter: 'blur(3px)',
+            opacity: streakOpacity,
+            pointerEvents: 'none',
+          }}
+        />
+        <span
+          style={{
+            ...baseStyle,
+            position: 'relative',
+            color: '#FFF9FC',
+            textShadow:
+              '0 0 18px rgba(255, 240, 248, 0.95), 0 0 42px rgba(255, 196, 224, 0.85)',
+          }}
+        >
+          {text}
+        </span>
+      </span>
+    );
+  }
+
+  if (effect === 'blur') {
+    // Dreamcore 'blur' focus pulse
+    const wave = 0.5 + 0.5 * Math.sin(localFrame * 0.18);
+    const extraBlur = interpolate(wave, [0, 1], [0.8, 4.2]);
+    const spacing = interpolate(wave, [0, 1], [0.03, 0.085]);
+
+    return (
+      <span
+        style={{
+          ...baseStyle,
+          color: '#EAE2F8',
+          letterSpacing: `${spacing}em`,
+          filter: `${baseStyle.filter ?? ''} blur(${extraBlur.toFixed(2)}px)`.trim(),
+          textShadow:
+            '0 0 26px rgba(218, 198, 255, 0.72), 0 0 48px rgba(164, 136, 224, 0.42)',
+        }}
+      >
+        {text}
+      </span>
+    );
+  }
+
+  // Fallback suave estilo glow para outros VFX customizados
+  const fallbackPulse = 0.5 + 0.5 * Math.sin(localFrame * 0.22);
+  const fallbackRadius = interpolate(fallbackPulse, [0, 1], [14, 30]);
   return (
     <span
       style={{
         ...baseStyle,
-        color: '#EAE2F8',
-        letterSpacing: `${spacing}em`,
-        filter: `${baseStyle.filter ?? ''} blur(${extraBlur.toFixed(2)}px)`.trim(),
-        textShadow:
-          '0 0 26px rgba(218, 198, 255, 0.72), 0 0 48px rgba(164, 136, 224, 0.42)',
+        color: '#FFF7FA',
+        textShadow: `0 0 ${fallbackRadius}px rgba(255, 224, 240, 0.9)`,
       }}
     >
       {text}

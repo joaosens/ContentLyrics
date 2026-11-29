@@ -1,0 +1,107 @@
+{
+  "fps": 30,
+  "durationInSeconds": 5.37,
+  "durationInFrames": 162,
+  "audioFile": "audio.mp3",
+  "bgVideoFile": "bg.mp4",
+  "bgDurationInSeconds": 4.0,
+  "words": [
+    {
+      "index": 0,
+      "word": "I",
+      "start": 0.12,
+      "end": 0.36,
+      "startFrame": 4,
+      "endFrame": 11,
+      "x": 0.566,
+      "y": 0.586,
+      "highlight": {
+        "type": "vfx",
+        "value": "glow"
+      }
+    },
+    {
+      "index": 1,
+      "word": "wanna",
+      "start": 0.36,
+      "end": 0.72,
+      "startFrame": 11,
+      "endFrame": 22,
+      "x": 0.67,
+      "y": 0.577,
+      "highlight": null
+    },
+    {
+      "index": 2,
+      "word": "be",
+      "start": 0.72,
+      "end": 1.12,
+      "startFrame": 22,
+      "endFrame": 34,
+      "x": 0.573,
+      "y": 0.515,
+      "highlight": null
+    },
+    {
+      "index": 3,
+      "word": "yours",
+      "start": 1.12,
+      "end": 1.52,
+      "startFrame": 34,
+      "endFrame": 46,
+      "x": 0.389,
+      "y": 0.443,
+      "highlight": {
+        "type": "color",
+        "value": "#FF0055"
+      }
+    },
+    {
+      "index": 4,
+      "word": "in",
+      "start": 1.52,
+      "end": 1.78,
+      "startFrame": 46,
+      "endFrame": 53,
+      "x": 0.337,
+      "y": 0.41,
+      "highlight": null
+    },
+    {
+      "index": 5,
+      "word": "the",
+      "start": 1.78,
+      "end": 2.0,
+      "startFrame": 53,
+      "endFrame": 60,
+      "x": 0.477,
+      "y": 0.438,
+      "highlight": null
+    },
+    {
+      "index": 6,
+      "word": "midnight",
+      "start": 2.0,
+      "end": 2.48,
+      "startFrame": 60,
+      "endFrame": 74,
+      "x": 0.645,
+      "y": 0.508,
+      "highlight": {
+        "type": "vfx",
+        "value": "lens_flare"
+      }
+    },
+    {
+      "index": 7,
+      "word": "glow",
+      "start": 2.48,
+      "end": 3.0,
+      "startFrame": 74,
+      "endFrame": 90,
+      "x": 0.641,
+      "y": 0.573,
+      "highlight": null
+    }
+  ]
+}

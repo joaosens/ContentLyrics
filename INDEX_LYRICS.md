@@ -1,18 +1,16 @@
-# INDEX_LYRICS - Índice de Palavras Transcritas
+# INDEX_LYRICS - Palavras Alinhadas (Forced Alignment)
 
 - **Áudio:** `audio.mp3`
 - **FPS:** `30`
-- **Total de palavras:** `10`
+- **Total de palavras:** `8`
 
 | Index | Palavra | Início (s) | Fim (s) | Start Frame | End Frame |
 | :---: | :--- | :---: | :---: | :---: | :---: |
-| `[0]` | and | 0.00s | 0.42s | 0 | 13 |
-| `[1]` | you | 0.42s | 0.44s | 13 | 14 |
-| `[2]` | are | 0.44s | 0.66s | 13 | 20 |
-| `[3]` | an | 0.66s | 0.82s | 20 | 25 |
-| `[4]` | abgang | 0.82s | 1.16s | 25 | 35 |
-| `[5]` | born | 1.16s | 1.38s | 35 | 41 |
-| `[6]` | between | 1.38s | 2.02s | 41 | 61 |
-| `[7]` | inside | 2.02s | 2.56s | 61 | 77 |
-| `[8]` | the | 2.56s | 2.86s | 77 | 86 |
-| `[9]` | world. | 2.86s | 3.38s | 86 | 101 |
+| `[0]` | I | 0.12s | 0.36s | 4 | 11 |
+| `[1]` | wanna | 0.36s | 0.72s | 11 | 22 |
+| `[2]` | be | 0.72s | 1.12s | 22 | 34 |
+| `[3]` | yours | 1.12s | 1.52s | 34 | 46 |
+| `[4]` | in | 1.52s | 1.78s | 46 | 53 |
+| `[5]` | the | 1.78s | 2.00s | 53 | 60 |
+| `[6]` | midnight | 2.00s | 2.48s | 60 | 74 |
+| `[7]` | glow | 2.48s | 3.00s | 74 | 90 |
