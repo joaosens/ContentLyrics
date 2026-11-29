@@ -1,0 +1,128 @@
+import React from 'react';
+import { interpolate, random, useCurrentFrame } from 'remotion';
+import type { VfxName } from '../../types/lyrics';
+
+interface LyricVfxProps {
+  text: string;
+  effect: VfxName;
+  wordIndex: number;
+  localFrame: number;
+  baseStyle: React.CSSProperties;
+}
+
+export const LyricVfx: React.FC<LyricVfxProps> = ({
+  text,
+  effect,
+  wordIndex,
+  localFrame,
+  baseStyle,
+}) => {
+  const frame = useCurrentFrame();
+
+  if (effect === 'glow') {
+    const pulse = 0.5 + 0.5 * Math.sin(localFrame * 0.22);
+    const outerRadius = interpolate(pulse, [0, 1], [18, 38]);
+    const innerRadius = interpolate(pulse, [0, 1], [6, 14]);
+    return (
+      <span
+        style={{
+          ...baseStyle,
+          color: '#FFF7FA',
+          textShadow: [
+            `0 0 ${innerRadius}px rgba(255, 224, 240, 0.95)`,
+            `0 0 ${outerRadius}px rgba(232, 168, 214, 0.85)`,
+            `0 0 ${outerRadius * 1.8}px rgba(176, 118, 255, 0.55)`,
+          ].join(', '),
+          filter: `${baseStyle.filter ?? ''} drop-shadow(0 0 ${innerRadius}px rgba(255, 210, 235, 0.7))`.trim(),
+        }}
+      >
+        {text}
+      </span>
+    );
+  }
+
+  if (effect === 'glitch') {
+    const burst = frame % 11 < 3 || localFrame < 4;
+    const jitterX = burst
+      ? (random(`glitch-x-${wordIndex}-${frame}`) - 0.5) * 14
+      : 0;
+    const jitterY = burst
+      ? (random(`glitch-y-${wordIndex}-${frame}`) - 0.5) * 6
+      : 0;
+    const channelShift = burst
+      ? 3 + random(`glitch-c-${wordIndex}-${frame}`) * 5
+      : 1.2;
+
+    return (
+      <span
+        style={{
+          position: 'relative',
+          display: 'inline-block',
+          transform: `translate(${jitterX}px, ${jitterY}px)`,
+        }}
+      >
+        <span
+          aria-hidden="true"
+          style={{
+            ...baseStyle,
+            position: 'absolute',
+            left: 0,
+            top: 0,
+            color: '#00F0FF',
+            opacity: burst ? 0.72 : 0.28,
+            transform: `translate(${-channelShift}px, ${-jitterY * 0.4}px)`,
+            mixBlendMode: 'screen',
+            textShadow: 'none',
+          }}
+        >
+          {text}
+        </span>
+        <span
+          aria-hidden="true"
+          style={{
+            ...baseStyle,
+            position: 'absolute',
+            left: 0,
+            top: 0,
+            color: '#FF2A85',
+            opacity: burst ? 0.72 : 0.28,
+            transform: `translate(${channelShift}px, ${jitterY * 0.4}px)`,
+            mixBlendMode: 'screen',
+            textShadow: 'none',
+          }}
+        >
+          {text}
+        </span>
+        <span
+          style={{
+            ...baseStyle,
+            position: 'relative',
+            color: '#FDF8FF',
+          }}
+        >
+          {text}
+        </span>
+      </span>
+    );
+  }
+
+  // Dreamcore 'blur' focus pulse
+  const wave = 0.5 + 0.5 * Math.sin(localFrame * 0.18);
+  const extraBlur = interpolate(wave, [0, 1], [0.8, 4.2]);
+  const spacing = interpolate(wave, [0, 1], [0.03, 0.085]);
+
+  return (
+    <span
+      style={{
+        ...baseStyle,
+        color: '#EAE2F8',
+        letterSpacing: `${spacing}em`,
+        filter: `${baseStyle.filter ?? ''} blur(${extraBlur.toFixed(2)}px)`.trim(),
+        textShadow:
+          '0 0 26px rgba(218, 198, 255, 0.72), 0 0 48px rgba(164, 136, 224, 0.42)',
+      }}
+    >
+      {text}
+    </span>
+  );
+};
