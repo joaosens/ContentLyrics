@@ -8,7 +8,7 @@ Construir o MVP do pipeline de geração de vídeos. O objetivo é pegar um víd
 
 **Objetivo:** Criar um assistente de terminal (CLI) interativo para processar o áudio e montar o JSON estruturado de injeção de efeitos.
 
-* [ ] Criar ambiente Python (ex: `venv`) e instalar dependências (`openai-whisper` ou SDK do `deepgram`, `moviepy`, `rich` ou `inquirer` para a UI do terminal).
+* [x] Criar ambiente Python (ex: `venv`) e instalar dependências (`openai-whisper` ou SDK do `deepgram`, `moviepy`, `rich` ou `inquirer` para a UI do terminal).
 * [ ] Criar script interativo `scripts/generate_timestamps.py` que opera com o seguinte fluxo no terminal:
   1. **Input de Áudio:** Solicita o caminho do arquivo de áudio (ex: `assets/audio.mp3`).
   2. **Corte (Opcional):** Solicita timestamps de início e fim. Se fornecidos, o script corta a música usando `moviepy` antes de processar.

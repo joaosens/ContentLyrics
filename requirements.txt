@@ -1,0 +1,5 @@
+openai-whisper
+moviepy>=2.0.0
+rich
+python-dotenv
+numpy
