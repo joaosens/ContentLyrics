@@ -42,7 +42,7 @@ Construir o MVP do pipeline de geração de vídeos. O objetivo é pegar um víd
 
 * [x] Criar composição principal (`src/Root.tsx`) que junta Background, Câmera e Letras.
 * [x] Parametrizar a composição (`defaultProps`) para aceitar diferentes arquivos JSON e áudios.
-* [ ] Configurar script no `package.json` para renderizar o vídeo final em lote via CLI do Remotion (`npm run build`).
+* [x] Configurar script no `package.json` para renderizar o vídeo final em lote via CLI do Remotion (`npm run build`).
 
 ## Regras de Execução (Lembrete)
 
