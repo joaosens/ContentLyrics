@@ -1,0 +1,14 @@
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Node / Remotion
+node_modules/
+out/
+.remotion/
+
+# Environment
+.env
+.env.prod
