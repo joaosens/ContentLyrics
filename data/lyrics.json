@@ -1,0 +1,23 @@
+{
+  "fps": 30,
+  "durationInFrames": 180,
+  "audioFile": "audio.mp3",
+  "bgVideoFile": "bg.mp4",
+  "bgDurationInSeconds": 4,
+  "words": [
+    {
+      "index": 0,
+      "word": "I",
+      "start": 0.4,
+      "end": 0.8,
+      "startFrame": 12,
+      "endFrame": 24,
+      "x": 0.566,
+      "y": 0.586,
+      "highlight": {
+        "type": "vfx",
+        "value": "glow"
+      }
+    }
+  ]
+}
