@@ -24,15 +24,15 @@ Construir o MVP do pipeline de geração de vídeos. O objetivo é pegar um víd
 
 **Objetivo:** Construir os componentes visuais e a lógica de câmera sem depender de bibliotecas de tempo real.
 
-* [ ] Inicializar projeto Remotion na pasta raiz (ou `src/`).
-* [ ] **Componente de Background (`src/components/BackgroundLoop.tsx`):**
+* [x] Inicializar projeto Remotion na pasta raiz (ou `src/`).
+* [x] **Componente de Background (`src/components/BackgroundLoop.tsx`):**
   * Importar o vídeo base de 4s (`assets/bg.mp4`).
   * Aplicar lógica de "Ping-Pong" (Boomerang) mapeando os frames usando `useCurrentFrame` e módulo/matemática para criar um loop infinito.
-* [ ] **Componente de Letras (`src/components/KineticLyrics.tsx`):**
+* [x] **Componente de Letras (`src/components/KineticLyrics.tsx`):**
   * Ler o `data/lyrics.json`.
   * Renderizar o texto usando fonte serifada clássica (Playfair Display) e efeito de fade (blur) no `startFrame` e `endFrame` de cada palavra via `interpolate`.
   * Ler os campos customizados gerados pela CLI: se houver cor definida, aplicar no texto; se houver VFX, invocar o componente do efeito correspondente.
-* [ ] **Componente de Câmera (`src/components/DynamicCamera.tsx`):**
+* [x] **Componente de Câmera (`src/components/DynamicCamera.tsx`):**
   * Envolver o componente de letras.
   * Aplicar `spring` (zoom in) e `interpolate` (pan XY) baseado na posição espacial da palavra ativa, gerando efeito de paralaxe (o fundo não se move junto).
 
@@ -40,8 +40,8 @@ Construir o MVP do pipeline de geração de vídeos. O objetivo é pegar um víd
 
 **Objetivo:** Juntar os módulos e automatizar a saída.
 
-* [ ] Criar composição principal (`src/Root.tsx`) que junta Background, Câmera e Letras.
-* [ ] Parametrizar a composição (`defaultProps`) para aceitar diferentes arquivos JSON e áudios.
+* [x] Criar composição principal (`src/Root.tsx`) que junta Background, Câmera e Letras.
+* [x] Parametrizar a composição (`defaultProps`) para aceitar diferentes arquivos JSON e áudios.
 * [ ] Configurar script no `package.json` para renderizar o vídeo final em lote via CLI do Remotion (`npm run build`).
 
 ## Regras de Execução (Lembrete)
