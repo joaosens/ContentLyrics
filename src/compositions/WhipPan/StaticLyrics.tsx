@@ -56,7 +56,11 @@ export const StaticLyrics: React.FC<StaticLyricsProps> = ({ sentences }) => {
           },
         );
 
-        const baseFontSize = boxW <= 350 ? 30 : boxW >= 800 ? 46 : 38;
+        const baseFontSize = boxW <= 200 ? 15 : boxW <= 380 ? 22 : 34;
+        const boxPadding =
+          boxW <= 200 ? '6px 10px' : boxW <= 380 ? '8px 14px' : '12px 20px';
+        const wordGap =
+          boxW <= 200 ? '3px 6px' : boxW <= 380 ? '4px 8px' : '6px 10px';
 
         return (
           <div
@@ -72,8 +76,8 @@ export const StaticLyrics: React.FC<StaticLyricsProps> = ({ sentences }) => {
               alignItems: 'center',
               alignContent: 'center',
               justifyContent: 'center',
-              gap: '6px 12px',
-              padding: '12px 24px',
+              gap: wordGap,
+              padding: boxPadding,
               boxSizing: 'border-box',
               textAlign: 'center',
               opacity: boxOpacity,

@@ -10,10 +10,12 @@ import {
   type LyricSentence,
 } from '../../types/lyrics';
 import {
+  BREATHING_SCALE_AMPLITUDE,
   ESTABLISHING_FRAMES,
   INTRO_OUTRO_SCALE,
   MAX_CAMERA_SCALE,
   MIN_CAMERA_SCALE,
+  SCALE_BOX_PADDING,
   WHIP_PAN_SPRING_CONFIG,
   WORLD_HEIGHT,
   WORLD_WIDTH,
@@ -51,8 +53,35 @@ function computeSentenceScale(
   viewportWidth: number,
 ): number {
   const { width: boxW } = getSentenceBoxSize(sentence);
-  const rawScale = viewportWidth / (boxW + 200);
-  return Math.min(MAX_CAMERA_SCALE, Math.max(MIN_CAMERA_SCALE, rawScale));
+  const calculatedScale = viewportWidth / (boxW + SCALE_BOX_PADDING);
+  return Math.max(MIN_CAMERA_SCALE, Math.min(calculatedScale, MAX_CAMERA_SCALE));
+}
+
+function clampCameraFocus(
+  rawX: number,
+  rawY: number,
+  targetScale: number,
+  viewportWidth: number,
+  viewportHeight: number,
+): { x: number; y: number } {
+  const safeScale = Math.max(
+    MIN_CAMERA_SCALE,
+    viewportWidth / WORLD_WIDTH,
+    viewportHeight / WORLD_HEIGHT,
+    targetScale,
+  );
+  const cameraWidthInWorld = viewportWidth / safeScale;
+  const cameraHeightInWorld = viewportHeight / safeScale;
+
+  const minX = cameraWidthInWorld / 2;
+  const maxX = WORLD_WIDTH - cameraWidthInWorld / 2;
+  const minY = cameraHeightInWorld / 2;
+  const maxY = WORLD_HEIGHT - cameraHeightInWorld / 2;
+
+  return {
+    x: Math.max(minX, Math.min(rawX, maxX)),
+    y: Math.max(minY, Math.min(rawY, maxY)),
+  };
 }
 
 function resolveActiveSentenceIndex(
@@ -100,15 +129,24 @@ function buildPoseForState(
   sentences: LyricSentence[],
   heroCenter: { x: number; y: number },
   viewportWidth: number,
+  viewportHeight: number,
   outroStart: number,
 ): CameraPose {
+  const clampedHero = clampCameraFocus(
+    heroCenter.x,
+    heroCenter.y,
+    INTRO_OUTRO_SCALE,
+    viewportWidth,
+    viewportHeight,
+  );
+
   if (phase === 'intro' || sentences.length === 0) {
     return {
-      targetX: heroCenter.x,
-      targetY: heroCenter.y,
+      targetX: clampedHero.x,
+      targetY: clampedHero.y,
       targetScale: INTRO_OUTRO_SCALE,
-      fromX: heroCenter.x,
-      fromY: heroCenter.y,
+      fromX: clampedHero.x,
+      fromY: clampedHero.y,
       fromScale: INTRO_OUTRO_SCALE,
       transitionStartFrame: 0,
     };
@@ -120,22 +158,37 @@ function buildPoseForState(
       Math.max(ESTABLISHING_FRAMES, outroStart - 1),
     );
     const lastSentence = sentences[lastIdx];
-    const lastCenter = getSentenceCenter(lastSentence);
     const lastScale = computeSentenceScale(lastSentence, viewportWidth);
+    const lastRawCenter = getSentenceCenter(lastSentence);
+    const lastClamped = clampCameraFocus(
+      lastRawCenter.x,
+      lastRawCenter.y,
+      lastScale,
+      viewportWidth,
+      viewportHeight,
+    );
+
     return {
-      targetX: heroCenter.x,
-      targetY: heroCenter.y,
+      targetX: clampedHero.x,
+      targetY: clampedHero.y,
       targetScale: INTRO_OUTRO_SCALE,
-      fromX: lastCenter.x,
-      fromY: lastCenter.y,
+      fromX: lastClamped.x,
+      fromY: lastClamped.y,
       fromScale: lastScale,
       transitionStartFrame: outroStart,
     };
   }
 
   const currentSentence = sentences[activeSentenceIdx];
-  const currentCenter = getSentenceCenter(currentSentence);
   const targetScale = computeSentenceScale(currentSentence, viewportWidth);
+  const currentRawCenter = getSentenceCenter(currentSentence);
+  const clampedCurrent = clampCameraFocus(
+    currentRawCenter.x,
+    currentRawCenter.y,
+    targetScale,
+    viewportWidth,
+    viewportHeight,
+  );
 
   const firstPostIntroIdx = resolveActiveSentenceIndex(
     sentences,
@@ -145,26 +198,33 @@ function buildPoseForState(
 
   if (isInitialWhipIn) {
     return {
-      targetX: currentCenter.x,
-      targetY: currentCenter.y,
+      targetX: clampedCurrent.x,
+      targetY: clampedCurrent.y,
       targetScale,
-      fromX: heroCenter.x,
-      fromY: heroCenter.y,
+      fromX: clampedHero.x,
+      fromY: clampedHero.y,
       fromScale: INTRO_OUTRO_SCALE,
       transitionStartFrame: ESTABLISHING_FRAMES,
     };
   }
 
   const prevSentence = sentences[activeSentenceIdx - 1];
-  const prevCenter = getSentenceCenter(prevSentence);
   const prevScale = computeSentenceScale(prevSentence, viewportWidth);
+  const prevRawCenter = getSentenceCenter(prevSentence);
+  const clampedPrev = clampCameraFocus(
+    prevRawCenter.x,
+    prevRawCenter.y,
+    prevScale,
+    viewportWidth,
+    viewportHeight,
+  );
 
   return {
-    targetX: currentCenter.x,
-    targetY: currentCenter.y,
+    targetX: clampedCurrent.x,
+    targetY: clampedCurrent.y,
     targetScale,
-    fromX: prevCenter.x,
-    fromY: prevCenter.y,
+    fromX: clampedPrev.x,
+    fromY: clampedPrev.y,
     fromScale: prevScale,
     transitionStartFrame: currentSentence.startFrame,
   };
@@ -238,7 +298,7 @@ export const CameraDynamics: React.FC<CameraDynamicsProps> = ({
     outroStart,
   );
 
-  // Memoize target coordinates & Z-scale strictly by phase / active sentence (zero word-level shake)
+  // Memoize clamped targets strictly by phase / active sentence (zero word-level shake)
   const pose = useMemo(
     () =>
       buildPoseForState(
@@ -247,9 +307,18 @@ export const CameraDynamics: React.FC<CameraDynamicsProps> = ({
         sentences,
         heroCenter,
         width,
+        height,
         outroStart,
       ),
-    [phase, activeSentenceIdx, sentences, heroCenter, width, outroStart],
+    [
+      phase,
+      activeSentenceIdx,
+      sentences,
+      heroCenter,
+      width,
+      height,
+      outroStart,
+    ],
   );
 
   const {
@@ -277,6 +346,7 @@ export const CameraDynamics: React.FC<CameraDynamicsProps> = ({
       sentences,
       heroCenter,
       width,
+      height,
       outroStart,
     );
     const prevEvaluated = evaluateSpringValues(
@@ -300,16 +370,20 @@ export const CameraDynamics: React.FC<CameraDynamicsProps> = ({
   lastYRef.current = currentTranslateY;
 
   // Cinematic Drift (subtle organic breathing & handheld micro-drift)
-  const breathingScale = Math.sin(frame / 45) * 0.03;
-  const finalScale = Math.max(
-    MIN_CAMERA_SCALE,
-    animatedScale + breathingScale,
-  );
+  const minCoverScale = Math.max(width / WORLD_WIDTH, height / WORLD_HEIGHT);
+  const breathingScale = Math.sin(frame / 45) * BREATHING_SCALE_AMPLITUDE;
+  const finalScale = Math.max(minCoverScale, animatedScale + breathingScale);
   const breathingX = Math.sin(frame / 50) * 5;
   const breathingY = Math.cos(frame / 40) * 5;
 
-  const finalX = width / 2 - animatedX * finalScale + breathingX;
-  const finalY = height / 2 - animatedY * finalScale + breathingY;
+  const rawFinalX = width / 2 - animatedX * finalScale + breathingX;
+  const rawFinalY = height / 2 - animatedY * finalScale + breathingY;
+
+  // Hard viewport boundary clamp after breathing/overshoot so black bars never appear
+  const minTranslateX = width - WORLD_WIDTH * finalScale;
+  const minTranslateY = height - WORLD_HEIGHT * finalScale;
+  const finalX = Math.min(0, Math.max(minTranslateX, rawFinalX));
+  const finalY = Math.min(0, Math.max(minTranslateY, rawFinalY));
 
   return (
     <AbsoluteFill style={{ overflow: 'hidden', backgroundColor: '#05040a' }}>

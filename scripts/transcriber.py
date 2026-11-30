@@ -29,9 +29,9 @@ INDEX_LYRICS_PATH = ROOT_DIR / "INDEX_LYRICS.md"
 
 FPS = 30
 BOX_PROFILES: dict[str, tuple[int, int]] = {
-    "SMALL": (300, 150),
-    "MEDIUM": (600, 250),
-    "LARGE": (900, 400),
+    "SMALL": (150, 75),
+    "MEDIUM": (300, 150),
+    "LARGE": (500, 200),
 }
 HEX_COLOR_RE = re.compile(r"^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$")
 VFX_NAME_RE = re.compile(r"^[a-zA-Z0-9_-]+$")
@@ -74,15 +74,22 @@ class HighlightSpec:
 
 
 @dataclass(frozen=True)
+class BoxProfile:
+    name: str
+    width: int
+    height: int
+    weight: float
+    min_distance: float
+
+
+@dataclass(frozen=True)
 class LayoutConfig:
     bg_width: int
     bg_height: int
-    box_width: int
-    box_height: int
+    box_profiles: tuple[BoxProfile, ...]
     forbidden_zones: tuple[Rect, ...]
     intro_outro_focus: Rect
     max_retries: int
-    min_sentence_distance: float = 700.0
 
 
 def parse_rect(raw: str, label: str) -> Rect:
@@ -111,14 +118,51 @@ def parse_forbidden_zones(raw: str) -> tuple[Rect, ...]:
     return tuple(zones)
 
 
+def parse_box_size(raw: str, label: str) -> tuple[int, int]:
+    """Parse 'WxH' or 'W,H' string into positive integer dimensions."""
+    cleaned = raw.strip().lower().replace(",", "x")
+    parts = [part.strip() for part in cleaned.split("x")]
+    if len(parts) != 2:
+        raise ValueError(f"{label} deve estar no formato 'LxA' (ex: '150x75'). Recebido: '{raw}'")
+    w, h = int(parts[0]), int(parts[1])
+    if w <= 0 or h <= 0:
+        raise ValueError(f"{label} precisa de dimensões > 0: '{raw}'")
+    return w, h
+
+
 def load_layout_config() -> LayoutConfig:
-    """Load canvas geometry, forbidden zones, and focus area from environment."""
+    """Load canvas geometry, weighted box profiles, forbidden zones, and focus area from .env."""
     bg_width = int(os.getenv("BG_WIDTH", "1920"))
     bg_height = int(os.getenv("BG_HEIGHT", "1080"))
-    box_width = int(os.getenv("SUBTITLE_BOX_WIDTH", "600"))
-    box_height = int(os.getenv("SUBTITLE_BOX_HEIGHT", "300"))
     max_retries = int(os.getenv("MAX_COLLISION_RETRIES", "5000"))
-    min_sentence_distance = float(os.getenv("MIN_SENTENCE_DISTANCE", "700"))
+
+    small_w, small_h = parse_box_size(os.getenv("BOX_SMALL_SIZE", "150x75"), "BOX_SMALL_SIZE")
+    medium_w, medium_h = parse_box_size(os.getenv("BOX_MEDIUM_SIZE", "300x150"), "BOX_MEDIUM_SIZE")
+    large_w, large_h = parse_box_size(os.getenv("BOX_LARGE_SIZE", "500x200"), "BOX_LARGE_SIZE")
+
+    box_profiles = (
+        BoxProfile(
+            name="SMALL",
+            width=small_w,
+            height=small_h,
+            weight=float(os.getenv("BOX_SMALL_WEIGHT", "35")),
+            min_distance=float(os.getenv("BOX_SMALL_MIN_DISTANCE", "200")),
+        ),
+        BoxProfile(
+            name="MEDIUM",
+            width=medium_w,
+            height=medium_h,
+            weight=float(os.getenv("BOX_MEDIUM_WEIGHT", "35")),
+            min_distance=float(os.getenv("BOX_MEDIUM_MIN_DISTANCE", "300")),
+        ),
+        BoxProfile(
+            name="LARGE",
+            width=large_w,
+            height=large_h,
+            weight=float(os.getenv("BOX_LARGE_WEIGHT", "30")),
+            min_distance=float(os.getenv("BOX_LARGE_MIN_DISTANCE", "400")),
+        ),
+    )
 
     forbidden_raw = os.getenv("FORBIDDEN_ZONES", "")
     focus_raw = os.getenv("INTRO_OUTRO_FOCUS_ZONE", "660,240,600,600")
@@ -126,12 +170,10 @@ def load_layout_config() -> LayoutConfig:
     return LayoutConfig(
         bg_width=bg_width,
         bg_height=bg_height,
-        box_width=box_width,
-        box_height=box_height,
+        box_profiles=box_profiles,
         forbidden_zones=parse_forbidden_zones(forbidden_raw),
         intro_outro_focus=parse_rect(focus_raw, "INTRO_OUTRO_FOCUS_ZONE"),
         max_retries=max(1, max_retries),
-        min_sentence_distance=max(0.0, min_sentence_distance),
     )
 
 
@@ -139,13 +181,14 @@ def _is_valid_box_placement(
     candidate: Rect,
     config: LayoutConfig,
     prev_center: tuple[float, float] | None,
+    min_distance: float,
 ) -> bool:
-    """Check AABB non-collision against forbidden zones and minimum distance from previous center."""
+    """Check AABB non-collision against forbidden zones and conditional Euclidean distance."""
     if any(candidate.intersects(zone) for zone in config.forbidden_zones):
         return False
-    if prev_center is not None:
+    if prev_center is not None and min_distance > 0:
         center = (candidate.x + candidate.w / 2.0, candidate.y + candidate.h / 2.0)
-        if math.dist(center, prev_center) <= config.min_sentence_distance:
+        if math.dist(center, prev_center) < min_distance:
             return False
     return True
 
@@ -155,44 +198,51 @@ def find_free_box_position(
     rng: random.Random,
     prev_center: tuple[float, float] | None = None,
 ) -> tuple[int, int, int, int]:
-    """Select a box size profile (SMALL/MEDIUM/LARGE) and find a non-colliding far-enough position."""
-    profiles = rng.sample(list(BOX_PROFILES.values()), k=len(BOX_PROFILES))
+    """Select weighted box profile (35% SMALL, 35% MEDIUM, 30% LARGE) and place safely."""
     fitting_profiles = [
-        (bw, bh) for bw, bh in profiles if bw <= config.bg_width and bh <= config.bg_height
+        profile
+        for profile in config.box_profiles
+        if profile.width <= config.bg_width and profile.height <= config.bg_height
     ]
     if not fitting_profiles:
         raise CollisionError(
             f"Nenhum perfil de box cabe no tamanho do BG ({config.bg_width}x{config.bg_height})."
         )
 
-    for box_w, box_h in fitting_profiles:
-        max_x = config.bg_width - box_w
-        max_y = config.bg_height - box_h
+    weights = [max(0.01, p.weight) for p in fitting_profiles]
+    primary = rng.choices(fitting_profiles, weights=weights, k=1)[0]
+    remaining = [p for p in fitting_profiles if p != primary]
+    rng.shuffle(remaining)
+    ordered_profiles = [primary, *remaining]
+
+    for profile in ordered_profiles:
+        max_x = config.bg_width - profile.width
+        max_y = config.bg_height - profile.height
         for _ in range(config.max_retries):
             x = rng.randint(0, max_x)
             y = rng.randint(0, max_y)
-            candidate = Rect(x=x, y=y, w=box_w, h=box_h)
-            if _is_valid_box_placement(candidate, config, prev_center):
-                return x, y, box_w, box_h
+            candidate = Rect(x=x, y=y, w=profile.width, h=profile.height)
+            if _is_valid_box_placement(candidate, config, prev_center, profile.min_distance):
+                return x, y, profile.width, profile.height
 
     # Deterministic grid scan fallback across profiles before declaring impossibility
     step = 10
-    for box_w, box_h in fitting_profiles:
-        max_x = config.bg_width - box_w
-        max_y = config.bg_height - box_h
+    for profile in ordered_profiles:
+        max_x = config.bg_width - profile.width
+        max_y = config.bg_height - profile.height
         candidates: list[tuple[int, int]] = []
         for y in range(0, max_y + 1, step):
             for x in range(0, max_x + 1, step):
-                candidate = Rect(x=x, y=y, w=box_w, h=box_h)
-                if _is_valid_box_placement(candidate, config, prev_center):
+                candidate = Rect(x=x, y=y, w=profile.width, h=profile.height)
+                if _is_valid_box_placement(candidate, config, prev_center, profile.min_distance):
                     candidates.append((x, y))
         if candidates:
             x, y = rng.choice(candidates)
-            return x, y, box_w, box_h
+            return x, y, profile.width, profile.height
 
     raise CollisionError(
-        "Impossível posicionar box da legenda sem colisão e com distância mínima "
-        f">{config.min_sentence_distance}px no BG ({config.bg_width}x{config.bg_height})."
+        "Impossível posicionar box da legenda sem colisão e respeitando a distância "
+        f"condicional no BG ({config.bg_width}x{config.bg_height})."
     )
 
 
