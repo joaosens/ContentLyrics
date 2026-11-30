@@ -1,0 +1,670 @@
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import os
+import random
+import re
+import shutil
+import subprocess
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import imageio_ffmpeg
+import numpy as np
+import stable_whisper
+from dotenv import load_dotenv
+from rich.console import Console
+from rich.panel import Panel
+from rich.prompt import Prompt
+from rich.table import Table
+
+ROOT_DIR = Path(__file__).resolve().parent.parent
+ASSETS_DIR = ROOT_DIR / "assets"
+DATA_DIR = ROOT_DIR / "data"
+INDEX_LYRICS_PATH = ROOT_DIR / "INDEX_LYRICS.md"
+
+FPS = 30
+HEX_COLOR_RE = re.compile(r"^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$")
+VFX_NAME_RE = re.compile(r"^[a-zA-Z0-9_-]+$")
+
+console = Console()
+
+
+class AlignmentError(RuntimeError):
+    """Raised when audio decoding or forced alignment fails."""
+
+
+class CollisionError(RuntimeError):
+    """Raised when no collision-free subtitle box position exists on canvas."""
+
+
+@dataclass(frozen=True)
+class Rect:
+    x: int
+    y: int
+    w: int
+    h: int
+
+    def intersects(self, other: Rect) -> bool:
+        """Return True if two axis-aligned rectangles overlap with positive area."""
+        return (
+            self.x < other.x + other.w
+            and self.x + self.w > other.x
+            and self.y < other.y + other.h
+            and self.y + self.h > other.y
+        )
+
+    def to_list(self) -> list[int]:
+        return [self.x, self.y, self.w, self.h]
+
+
+@dataclass(frozen=True)
+class HighlightSpec:
+    type: str
+    value: str
+
+
+@dataclass(frozen=True)
+class LayoutConfig:
+    bg_width: int
+    bg_height: int
+    box_width: int
+    box_height: int
+    forbidden_zones: tuple[Rect, ...]
+    intro_outro_focus: Rect
+    max_retries: int
+
+
+def parse_rect(raw: str, label: str) -> Rect:
+    """Parse 'X,Y,W,H' string into a validated Rect."""
+    parts = [part.strip() for part in raw.split(",")]
+    if len(parts) != 4:
+        raise ValueError(f"{label} deve estar no formato 'X,Y,W,H'. Recebido: '{raw}'")
+    try:
+        x, y, w, h = (int(part) for part in parts)
+    except ValueError as exc:
+        raise ValueError(f"{label} contém valores não inteiros: '{raw}'") from exc
+    if w <= 0 or h <= 0:
+        raise ValueError(f"{label} precisa de largura e altura > 0: '{raw}'")
+    return Rect(x=x, y=y, w=w, h=h)
+
+
+def parse_forbidden_zones(raw: str) -> tuple[Rect, ...]:
+    """Parse semicolon-separated 'X,Y,W,H; X,Y,W,H' zones."""
+    if not raw.strip():
+        return ()
+    zones: list[Rect] = []
+    for chunk in raw.split(";"):
+        item = chunk.strip()
+        if item:
+            zones.append(parse_rect(item, "FORBIDDEN_ZONES"))
+    return tuple(zones)
+
+
+def load_layout_config() -> LayoutConfig:
+    """Load canvas geometry, forbidden zones, and focus area from environment."""
+    bg_width = int(os.getenv("BG_WIDTH", "1920"))
+    bg_height = int(os.getenv("BG_HEIGHT", "1080"))
+    box_width = int(os.getenv("SUBTITLE_BOX_WIDTH", "600"))
+    box_height = int(os.getenv("SUBTITLE_BOX_HEIGHT", "300"))
+    max_retries = int(os.getenv("MAX_COLLISION_RETRIES", "5000"))
+
+    forbidden_raw = os.getenv("FORBIDDEN_ZONES", "")
+    focus_raw = os.getenv("INTRO_OUTRO_FOCUS_ZONE", "660,240,600,600")
+
+    return LayoutConfig(
+        bg_width=bg_width,
+        bg_height=bg_height,
+        box_width=box_width,
+        box_height=box_height,
+        forbidden_zones=parse_forbidden_zones(forbidden_raw),
+        intro_outro_focus=parse_rect(focus_raw, "INTRO_OUTRO_FOCUS_ZONE"),
+        max_retries=max(1, max_retries),
+    )
+
+
+def find_free_box_position(config: LayoutConfig, rng: random.Random) -> tuple[int, int]:
+    """Find a random (box_x, box_y) inside BG bounds that never collides with forbidden zones."""
+    max_x = config.bg_width - config.box_width
+    max_y = config.bg_height - config.box_height
+    if max_x < 0 or max_y < 0:
+        raise CollisionError(
+            f"Box ({config.box_width}x{config.box_height}) excede o tamanho do BG "
+            f"({config.bg_width}x{config.bg_height})."
+        )
+
+    for _ in range(config.max_retries):
+        x = rng.randint(0, max_x)
+        y = rng.randint(0, max_y)
+        candidate = Rect(x=x, y=y, w=config.box_width, h=config.box_height)
+        if not any(candidate.intersects(zone) for zone in config.forbidden_zones):
+            return x, y
+
+    # Deterministic grid scan fallback before declaring impossibility
+    step = 10
+    candidates: list[tuple[int, int]] = []
+    for y in range(0, max_y + 1, step):
+        for x in range(0, max_x + 1, step):
+            candidate = Rect(x=x, y=y, w=config.box_width, h=config.box_height)
+            if not any(candidate.intersects(zone) for zone in config.forbidden_zones):
+                candidates.append((x, y))
+
+    if candidates:
+        return rng.choice(candidates)
+
+    raise CollisionError(
+        "Impossível posicionar box da legenda sem colisão: todas as coordenadas do BG "
+        f"({config.bg_width}x{config.bg_height}) colidem com FORBIDDEN_ZONES."
+    )
+
+
+def parse_highlight_command(raw: str, max_index: int) -> tuple[int, HighlightSpec]:
+    """Parse '<idx> color #FF0055' or '<idx> vfx glow' (also accepts ':' separators)."""
+    normalized = raw.strip().replace(":", " ")
+    tokens = normalized.split()
+    if len(tokens) != 3:
+        raise ValueError(
+            "Formato inválido. Use '<índice> color <#HEX>' ou '<índice> vfx <efeito>'."
+        )
+
+    try:
+        idx = int(tokens[0])
+    except ValueError as exc:
+        raise ValueError(f"Índice inválido: '{tokens[0]}'") from exc
+
+    if idx < 0 or idx > max_index:
+        raise ValueError(f"Índice fora do intervalo [0..{max_index}]: {idx}")
+
+    h_type = tokens[1].lower()
+    h_val = tokens[2]
+
+    if h_type == "color":
+        if not HEX_COLOR_RE.match(h_val):
+            raise ValueError(f"Cor hexadecimal inválida: {h_val}")
+        return idx, HighlightSpec(type="color", value=h_val.upper())
+
+    if h_type == "vfx":
+        if not VFX_NAME_RE.match(h_val):
+            raise ValueError(f"Nome de VFX inválido: {h_val}")
+        return idx, HighlightSpec(type="vfx", value=h_val.lower())
+
+    raise ValueError(f"Tipo inválido '{h_type}'. Use 'color' ou 'vfx'.")
+
+
+def parse_highlights_cli(raw: str | None, max_index: int) -> dict[int, HighlightSpec]:
+    """Parse comma-separated highlight commands for batch/non-interactive runs."""
+    if not raw or not raw.strip():
+        return {}
+    parsed: dict[int, HighlightSpec] = {}
+    for entry in raw.split(","):
+        chunk = entry.strip()
+        if not chunk:
+            continue
+        idx, spec = parse_highlight_command(chunk, max_index)
+        parsed[idx] = spec
+    return parsed
+
+
+def load_audio_mono_16k(audio_path: Path) -> tuple[np.ndarray, float]:
+    """Decode audio to 16kHz float32 mono via imageio-ffmpeg without global ffmpeg."""
+    ffmpeg_exe = imageio_ffmpeg.get_ffmpeg_exe()
+    cmd = [
+        ffmpeg_exe,
+        "-nostdin",
+        "-threads",
+        "0",
+        "-i",
+        str(audio_path),
+        "-f",
+        "f32le",
+        "-ac",
+        "1",
+        "-acodec",
+        "pcm_f32le",
+        "-ar",
+        "16000",
+        "-",
+    ]
+    try:
+        result = subprocess.run(cmd, capture_output=True, check=True)
+    except subprocess.CalledProcessError as exc:
+        stderr = exc.stderr.decode("utf-8", errors="replace").strip()
+        raise AlignmentError(f"Falha ao decodificar áudio '{audio_path}': {stderr}") from exc
+
+    samples = np.frombuffer(result.stdout, dtype=np.float32).copy()
+    if samples.size == 0 or float(np.max(np.abs(samples))) < 1e-6:
+        raise AlignmentError(f"Áudio vazio ou silencioso: '{audio_path}'.")
+
+    duration_sec = float(samples.size) / 16000.0
+    return samples, duration_sec
+
+
+def resolve_public_audio_name(audio_path: Path) -> str:
+    """Ensure audio resides in assets/ and return its relative path."""
+    ASSETS_DIR.mkdir(parents=True, exist_ok=True)
+    resolved = audio_path.resolve()
+    assets_resolved = ASSETS_DIR.resolve()
+    try:
+        return resolved.relative_to(assets_resolved).as_posix()
+    except ValueError:
+        target = ASSETS_DIR / resolved.name
+        shutil.copy2(resolved, target)
+        return target.name
+
+
+def read_lyric_lines(lyrics_path: Path) -> list[str]:
+    """Read official lyrics file and split into non-empty sentence lines."""
+    if not lyrics_path.is_file():
+        raise AlignmentError(f"Arquivo de letra não encontrado: {lyrics_path}")
+    raw_text = lyrics_path.read_text(encoding="utf-8")
+    lines = [re.sub(r"\s+", " ", line).strip() for line in raw_text.splitlines()]
+    non_empty = [line for line in lines if line]
+    if not non_empty:
+        raise AlignmentError(f"Arquivo de letra está vazio: {lyrics_path}")
+    return non_empty
+
+
+def _compact_token(text: str) -> str:
+    return re.sub(r"\s+", "", text).lower()
+
+
+def reconcile_words_to_lines(
+    lines: list[str],
+    raw_words: list[Any],
+    audio_duration: float,
+) -> list[list[tuple[str, float, float]]]:
+    """Map aligned word tokens back onto exact lines and words from the official .txt."""
+    expected_per_line = [line.split() for line in lines]
+    total_expected = sum(len(words) for words in expected_per_line)
+
+    extracted: list[tuple[str, float, float]] = []
+    prev_end = 0.0
+    fallback_step = max(0.12, audio_duration / max(1, len(raw_words)))
+
+    for word_obj in raw_words:
+        token = str(getattr(word_obj, "word", "")).strip()
+        if not token:
+            continue
+        raw_start = getattr(word_obj, "start", None)
+        raw_end = getattr(word_obj, "end", None)
+
+        start_sec = (
+            prev_end
+            if raw_start is None or math.isnan(float(raw_start))
+            else max(0.0, float(raw_start))
+        )
+        if raw_end is None or math.isnan(float(raw_end)) or float(raw_end) <= start_sec:
+            end_sec = min(audio_duration, start_sec + fallback_step)
+        else:
+            end_sec = float(raw_end)
+
+        extracted.append((token, start_sec, end_sec))
+        prev_end = max(prev_end, end_sec)
+
+    if not extracted:
+        raise AlignmentError("Alinhamento forçado não retornou palavras válidas.")
+
+    if len(extracted) == total_expected:
+        grouped: list[list[tuple[str, float, float]]] = []
+        cursor = 0
+        for line_words in expected_per_line:
+            line_items: list[tuple[str, float, float]] = []
+            for expected_word in line_words:
+                _, start_sec, end_sec = extracted[cursor]
+                line_items.append((expected_word, start_sec, end_sec))
+                cursor += 1
+            grouped.append(line_items)
+        return grouped
+
+    # Character-stream reconciliation when tokenizer splits punctuation/contractions
+    grouped = []
+    token_idx = 0
+    num_tokens = len(extracted)
+    last_known_end = 0.0
+
+    for line_words in expected_per_line:
+        line_items: list[tuple[str, float, float]] = []
+        for expected_word in line_words:
+            target = _compact_token(expected_word)
+            acc = ""
+            starts: list[float] = []
+            ends: list[float] = []
+
+            while token_idx < num_tokens and len(acc) < len(target):
+                tok_text, t_start, t_end = extracted[token_idx]
+                acc += _compact_token(tok_text)
+                starts.append(t_start)
+                ends.append(t_end)
+                token_idx += 1
+
+            if starts and ends:
+                w_start = min(starts)
+                w_end = max(ends)
+                last_known_end = max(last_known_end, w_end)
+            else:
+                w_start = last_known_end
+                w_end = min(audio_duration, w_start + fallback_step)
+                last_known_end = w_end
+
+            line_items.append((expected_word, w_start, w_end))
+        grouped.append(line_items)
+
+    return grouped
+
+
+def align_and_build_sentences(
+    audio_path: Path,
+    lines: list[str],
+    model_name: str,
+    language: str,
+    config: LayoutConfig,
+    rng: random.Random,
+) -> tuple[list[dict[str, Any]], int, int]:
+    """Run forced alignment with stable-ts, group by sentence lines, and place non-colliding boxes."""
+    audio_np, audio_duration = load_audio_mono_16k(audio_path)
+    full_text = " ".join(lines)
+
+    try:
+        model = stable_whisper.load_model(model_name, device="cpu")
+        result = model.align(
+            audio_np,
+            full_text,
+            language=language,
+            vad=False,
+            regroup=False,
+            verbose=False,
+        )
+    except Exception as exc:
+        raise AlignmentError(
+            f"Erro durante forced alignment com stable-ts ({model_name}): {exc}"
+        ) from exc
+
+    if result is None or not getattr(result, "segments", None):
+        raise AlignmentError("Alinhamento forçado não retornou segmentos válidos.")
+
+    raw_words = [
+        word_obj
+        for segment in result.segments
+        for word_obj in getattr(segment, "words", [])
+        if str(getattr(word_obj, "word", "")).strip()
+    ]
+    if not raw_words:
+        raise AlignmentError("Alinhamento forçado não retornou palavras alinhadas.")
+
+    grouped_lines = reconcile_words_to_lines(lines, raw_words, audio_duration)
+
+    sentences: list[dict[str, Any]] = []
+    global_word_idx = 0
+    max_end_frame = 0
+
+    for sentence_idx, (line_text, line_words) in enumerate(zip(lines, grouped_lines)):
+        box_x, box_y = find_free_box_position(config, rng)
+        sentence_words: list[dict[str, Any]] = []
+
+        for word_text, start_sec, end_sec in line_words:
+            start_frame = max(0, round(start_sec * FPS))
+            end_frame = max(start_frame + 1, round(end_sec * FPS))
+            max_end_frame = max(max_end_frame, end_frame)
+
+            sentence_words.append(
+                {
+                    "index": global_word_idx,
+                    "word": word_text,
+                    "start": round(start_sec, 3),
+                    "end": round(end_sec, 3),
+                    "startFrame": start_frame,
+                    "endFrame": end_frame,
+                    "highlight": None,
+                }
+            )
+            global_word_idx += 1
+
+        sentences.append(
+            {
+                "sentence_index": sentence_idx,
+                "text": line_text,
+                "startFrame": sentence_words[0]["startFrame"],
+                "endFrame": sentence_words[-1]["endFrame"],
+                "box_x": box_x,
+                "box_y": box_y,
+                "box_width": config.box_width,
+                "box_height": config.box_height,
+                "words": sentence_words,
+            }
+        )
+
+    total_duration_ms = round(audio_duration * 1000)
+    total_frames = max(math.ceil(audio_duration * FPS), max_end_frame)
+    return sentences, int(total_duration_ms), int(total_frames)
+
+
+def flatten_words(sentences: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Return flat references to all word dicts across sentences."""
+    return [word for sentence in sentences for word in sentence["words"]]
+
+
+def write_index_lyrics_md(sentences: list[dict[str, Any]], audio_file: str) -> None:
+    """Write sentence and word index reference to INDEX_LYRICS.md."""
+    lines = [
+        "# INDEX_LYRICS - Frases e Palavras Alinhadas (30 FPS)",
+        "",
+        f"- **Áudio:** `{audio_file}`",
+        f"- **FPS:** `{FPS}`",
+        f"- **Total de frases:** `{len(sentences)}`",
+        "",
+        "| Index | Frase | Palavra | Start Frame | End Frame | Box (X, Y) |",
+        "| :---: | :--- | :--- | :---: | :---: | :---: |",
+    ]
+    for sentence in sentences:
+        coords = f"({sentence['box_x']}, {sentence['box_y']})"
+        for word in sentence["words"]:
+            lines.append(
+                f"| `[{word['index']}]` | {sentence['text']} | {word['word']} | "
+                f"{word['startFrame']} | {word['endFrame']} | {coords} |"
+            )
+    INDEX_LYRICS_PATH.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def print_indexed_words(sentences: list[dict[str, Any]]) -> None:
+    """Display indexed words and sentence layout boxes in terminal."""
+    all_words = flatten_words(sentences)
+    indexed_preview = "  ".join(f"[cyan][{w['index']}][/cyan] {w['word']}" for w in all_words)
+    console.print(Panel(indexed_preview, title="Palavras Alinhadas (0% Alucinação)", border_style="cyan"))
+
+    table = Table(title="Frases Agrupadas & Boxes Livres de Colisão", show_lines=False)
+    table.add_column("Frase #", style="magenta", justify="right")
+    table.add_column("Texto", style="white bold")
+    table.add_column("Frames", style="green")
+    table.add_column("Box (X, Y)", style="cyan")
+
+    for sentence in sentences:
+        table.add_row(
+            f"[{sentence['sentence_index']}]",
+            sentence["text"],
+            f"{sentence['startFrame']} -> {sentence['endFrame']}",
+            f"({sentence['box_x']}, {sentence['box_y']})",
+        )
+    console.print(table)
+    console.print(f"[dim]Índice completo salvo em {INDEX_LYRICS_PATH.name}[/dim]\n")
+
+
+def prompt_highlights_interactive(words: list[dict[str, Any]]) -> dict[int, HighlightSpec]:
+    """Loop interactively accepting '<idx> color #FF0055' or '<idx> vfx glow' until 'done'."""
+    max_index = len(words) - 1
+    specs: dict[int, HighlightSpec] = {}
+
+    while True:
+        raw = Prompt.ask(
+            "Digite o índice e o efeito (ex: '3 color #FF0055' ou '4 vfx glow') "
+            "ou 'done' para finalizar",
+            default="done",
+        ).strip()
+
+        if raw.lower() == "done" or raw == "":
+            break
+
+        try:
+            idx, spec = parse_highlight_command(raw, max_index)
+            specs[idx] = spec
+            console.print(
+                f"[green]Highlight aplicado:[/green] [{idx}] {words[idx]['word']} -> "
+                f"{spec.type}={spec.value}"
+            )
+        except ValueError as exc:
+            console.print(f"[red]{exc}[/red]")
+
+    return specs
+
+
+def resolve_input_path(raw_path: str) -> Path:
+    path = Path(raw_path)
+    return path if path.is_absolute() else ROOT_DIR / path
+
+
+def build_arg_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        description="Meow Vibes Transcriber: Forced Alignment + Frases + Colisão AABB."
+    )
+    parser.add_argument("--audio", type=str, default=None, help="Caminho do áudio (.mp3).")
+    parser.add_argument("--lyrics", type=str, default=None, help="Caminho da letra oficial (.txt).")
+    parser.add_argument("--mute", type=str, choices=["s", "n", "S", "N"], default=None, help="Mutar vídeo de fundo (S/N).")
+    parser.add_argument("--model", type=str, default=None, help="Modelo Whisper (tiny, base, small, medium).")
+    parser.add_argument("--language", type=str, default=None, help="Idioma da música (ex: en, pt).")
+    parser.add_argument("--output", type=str, default="data/lyrics_payload.json", help="Caminho do JSON de saída.")
+    parser.add_argument("--highlights", type=str, default=None, help="Highlights em lote: '3 color #FF0055, 4 vfx glow'.")
+    parser.add_argument("--seed", type=int, default=None, help="Seed opcional do RNG para posicionamento reproduzível.")
+    parser.add_argument("--non-interactive", action="store_true", help="Executa sem prompts interativos.")
+    return parser
+
+
+def main() -> None:
+    load_dotenv(ROOT_DIR / ".env")
+    args = build_arg_parser().parse_args()
+
+    whisper_model = args.model or os.getenv("WHISPER_MODEL", "base")
+    language = args.language or os.getenv("ALIGN_LANGUAGE", "en")
+    default_audio = os.getenv("DEFAULT_AUDIO_PATH", "assets/audio.mp3")
+    default_lyrics = os.getenv("DEFAULT_LYRICS_PATH", "assets/lyrics.txt")
+
+    console.print(
+        Panel.fit(
+            "[bold magenta]Meow Vibes — Transcriber (Forced Alignment)[/bold magenta]\n"
+            "Alinhamento 30 FPS + Agrupamento por Frases + Sistema Anti-Colisão AABB",
+            border_style="magenta",
+        )
+    )
+
+    try:
+        layout_config = load_layout_config()
+        rng = random.Random(args.seed)
+
+        # 1. Input de áudio, letra oficial (.txt) e mute do vídeo de fundo
+        if args.audio:
+            audio_input = args.audio
+        elif args.non_interactive:
+            audio_input = default_audio
+        else:
+            while True:
+                audio_input = Prompt.ask("Caminho do arquivo de áudio", default=default_audio)
+                if resolve_input_path(audio_input).is_file():
+                    break
+                console.print(f"[red]Áudio não encontrado: {audio_input}[/red]")
+
+        audio_path = resolve_input_path(audio_input)
+        if not audio_path.is_file():
+            raise AlignmentError(f"Arquivo de áudio não encontrado: {audio_path}")
+
+        if args.lyrics:
+            lyrics_input = args.lyrics
+        elif args.non_interactive:
+            lyrics_input = default_lyrics
+        else:
+            while True:
+                lyrics_input = Prompt.ask("Caminho do arquivo .txt (letra oficial)", default=default_lyrics)
+                if resolve_input_path(lyrics_input).is_file():
+                    break
+                console.print(f"[red]Arquivo de letra não encontrado: {lyrics_input}[/red]")
+
+        lyrics_path = resolve_input_path(lyrics_input)
+        lines = read_lyric_lines(lyrics_path)
+
+        if args.mute is not None:
+            mute_answer = args.mute.strip().upper()
+        elif args.non_interactive:
+            mute_answer = "S"
+        else:
+            mute_answer = Prompt.ask(
+                "Deseja que o vídeo de fundo seja mutado? (S/N) [Padrão: S]",
+                choices=["S", "N", "s", "n"],
+                default="S",
+            ).upper()
+        is_muted = mute_answer == "S"
+
+        public_audio_file = resolve_public_audio_name(audio_path)
+
+        # 2, 3 & 4. Forced Alignment + Frases + Posicionamento sem colisão
+        console.print(
+            f"[cyan]Alinhando {len(lines)} frase(s) de '{lyrics_path.name}' contra "
+            f"'{public_audio_file}' (modelo={whisper_model}, idioma={language}, {FPS} FPS)...[/cyan]"
+        )
+        sentences, total_duration_ms, total_frames = align_and_build_sentences(
+            audio_path=audio_path,
+            lines=lines,
+            model_name=whisper_model,
+            language=language,
+            config=layout_config,
+            rng=rng,
+        )
+
+        # 5. Exibição e injeção de highlights
+        write_index_lyrics_md(sentences, public_audio_file)
+        print_indexed_words(sentences)
+
+        all_words = flatten_words(sentences)
+        if args.highlights is not None:
+            highlights = parse_highlights_cli(args.highlights, len(all_words) - 1)
+        elif args.non_interactive:
+            highlights = {}
+        else:
+            highlights = prompt_highlights_interactive(all_words)
+
+        for idx, spec in highlights.items():
+            all_words[idx]["highlight"] = {"type": spec.type, "value": spec.value}
+
+        # 6. Output final (lyrics_payload.json)
+        output_path = resolve_input_path(args.output)
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        payload = {
+            "audio_file": public_audio_file,
+            "is_muted": is_muted,
+            "total_duration_ms": total_duration_ms,
+            "total_frames": total_frames,
+            "intro_outro_focus": layout_config.intro_outro_focus.to_list(),
+            "sentences": sentences,
+        }
+        output_path.write_text(
+            json.dumps(payload, indent=2, ensure_ascii=False) + "\n",
+            encoding="utf-8",
+        )
+
+        console.print(
+            Panel.fit(
+                f"[bold green]Payload salvo com sucesso![/bold green]\n"
+                f"Arquivo: [white]{output_path.relative_to(ROOT_DIR)}[/white]\n"
+                f"Frases: [cyan]{len(sentences)}[/cyan] | Palavras: [cyan]{len(all_words)}[/cyan] | "
+                f"Duração: [cyan]{total_frames} frames ({total_duration_ms} ms)[/cyan] | "
+                f"BG Muted: [cyan]{is_muted}[/cyan]",
+                border_style="green",
+            )
+        )
+    except (AlignmentError, CollisionError, ValueError) as exc:
+        console.print(f"[bold red]Erro:[/bold red] {exc}")
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()

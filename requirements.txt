@@ -1,5 +1,6 @@
 openai-whisper
 stable-ts
+imageio-ffmpeg
 moviepy>=2.0.0
 rich
 python-dotenv
