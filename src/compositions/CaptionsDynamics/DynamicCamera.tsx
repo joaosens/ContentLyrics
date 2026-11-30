@@ -7,7 +7,7 @@ import {
   useCurrentFrame,
   useVideoConfig,
 } from 'remotion';
-import type { LyricSentence } from '../types/lyrics';
+import type { LyricSentence } from '../../types/lyrics';
 
 interface DynamicCameraProps {
   sentences: LyricSentence[];

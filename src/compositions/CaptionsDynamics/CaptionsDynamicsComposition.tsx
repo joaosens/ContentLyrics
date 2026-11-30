@@ -1,11 +1,11 @@
 import React from 'react';
 import { AbsoluteFill, Audio, staticFile } from 'remotion';
-import { BackgroundLoop } from '../components/BackgroundLoop';
-import { DynamicCamera } from '../components/DynamicCamera';
-import { KineticLyrics } from '../components/KineticLyrics';
-import type { MeowvibesiaProps } from '../types/lyrics';
+import { BackgroundLoop } from '../../components/BackgroundLoop';
+import { DynamicCamera } from './DynamicCamera';
+import { KineticLyrics } from './KineticLyrics';
+import type { MeowvibesiaProps } from '../../types/lyrics';
 
-export const MeowvibesiaComposition: React.FC<MeowvibesiaProps> = ({
+export const CaptionsDynamicsComposition: React.FC<MeowvibesiaProps> = ({
   audio_file,
   bg_video_file,
   is_muted,

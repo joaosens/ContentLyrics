@@ -1,8 +1,8 @@
 import React from 'react';
 import { loadFont } from '@remotion/google-fonts/PlayfairDisplay';
 import { AbsoluteFill, Easing, interpolate, useCurrentFrame } from 'remotion';
-import type { LyricSentence } from '../types/lyrics';
-import { LyricVfx } from './vfx/LyricVfx';
+import type { LyricSentence } from '../../types/lyrics';
+import { LyricVfx } from '../../components/vfx/LyricVfx';
 
 const { fontFamily } = loadFont('normal', {
   weights: ['400', '600', '700'],
