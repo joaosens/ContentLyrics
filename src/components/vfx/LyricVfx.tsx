@@ -144,6 +144,48 @@ export const LyricVfx: React.FC<LyricVfxProps> = ({
     );
   }
 
+  if (effect === 'light_leak') {
+    const leakWave = 0.5 + 0.5 * Math.sin(localFrame * 0.16);
+    const sweepX = interpolate(localFrame, [0, 30], [-45, 45], {
+      extrapolateLeft: 'clamp',
+      extrapolateRight: 'clamp',
+    });
+    const leakOpacity = interpolate(leakWave, [0, 1], [0.42, 0.88]);
+
+    return (
+      <span style={{ position: 'relative', display: 'inline-block' }}>
+        <span
+          aria-hidden="true"
+          style={{
+            position: 'absolute',
+            left: '50%',
+            top: '50%',
+            width: 240,
+            height: 76,
+            transform: `translate(calc(-50% + ${sweepX.toFixed(1)}px), -50%)`,
+            background:
+              'radial-gradient(ellipse at center, rgba(255, 198, 138, 0.72) 0%, rgba(255, 122, 168, 0.36) 45%, rgba(255, 122, 168, 0) 75%)',
+            filter: 'blur(12px)',
+            opacity: leakOpacity,
+            mixBlendMode: 'screen',
+            pointerEvents: 'none',
+          }}
+        />
+        <span
+          style={{
+            ...baseStyle,
+            position: 'relative',
+            color: '#FFF6EC',
+            textShadow:
+              '0 0 22px rgba(255, 206, 152, 0.92), 0 0 44px rgba(255, 134, 178, 0.65)',
+          }}
+        >
+          {text}
+        </span>
+      </span>
+    );
+  }
+
   if (effect === 'blur') {
     // Dreamcore 'blur' focus pulse
     const wave = 0.5 + 0.5 * Math.sin(localFrame * 0.18);

@@ -10,12 +10,14 @@ import {
 
 interface BackgroundLoopProps {
   bgVideoFile: string;
-  bgDurationInSeconds: number;
+  bgDurationInSeconds?: number;
+  muted?: boolean;
 }
 
 export const BackgroundLoop: React.FC<BackgroundLoopProps> = ({
   bgVideoFile,
-  bgDurationInSeconds,
+  bgDurationInSeconds = 4,
+  muted = true,
 }) => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
@@ -31,7 +33,7 @@ export const BackgroundLoop: React.FC<BackgroundLoopProps> = ({
       <Freeze frame={pingPongFrame}>
         <OffthreadVideo
           src={staticFile(bgVideoFile)}
-          muted
+          muted={muted}
           style={{
             width: '100%',
             height: '100%',

@@ -7,30 +7,36 @@ import {
   useCurrentFrame,
   useVideoConfig,
 } from 'remotion';
-import type { LyricWord } from '../types/lyrics';
+import type { LyricSentence } from '../types/lyrics';
 
 interface DynamicCameraProps {
-  words: LyricWord[];
+  sentences: LyricSentence[];
+  introOutroFocus: number[];
+  totalFrames: number;
   children: React.ReactNode;
 }
 
-const PAN_TRANSITION_FRAMES = 12;
+const PAN_TRANSITION_FRAMES = 14;
+const INTRO_OUTRO_WINDOW_FRAMES = 150;
 
-function resolveActiveWordIndex(words: LyricWord[], frame: number): number {
-  if (words.length === 0) {
+function resolveActiveSentenceIndex(
+  sentences: LyricSentence[],
+  frame: number,
+): number {
+  if (sentences.length === 0) {
     return -1;
   }
 
-  for (let i = 0; i < words.length; i += 1) {
-    const w = words[i];
-    if (frame >= w.startFrame && frame <= w.endFrame) {
+  for (let i = 0; i < sentences.length; i += 1) {
+    const s = sentences[i];
+    if (frame >= s.startFrame && frame <= s.endFrame) {
       return i;
     }
   }
 
   let latestStarted = 0;
-  for (let i = 0; i < words.length; i += 1) {
-    if (words[i].startFrame <= frame) {
+  for (let i = 0; i < sentences.length; i += 1) {
+    if (sentences[i].startFrame <= frame) {
       latestStarted = i;
     } else {
       break;
@@ -39,74 +45,132 @@ function resolveActiveWordIndex(words: LyricWord[], frame: number): number {
   return latestStarted;
 }
 
+function getSentenceCenter(sentence: LyricSentence): { x: number; y: number } {
+  return {
+    x: sentence.box_x + sentence.box_width / 2,
+    y: sentence.box_y + sentence.box_height / 2,
+  };
+}
+
 export const DynamicCamera: React.FC<DynamicCameraProps> = ({
-  words,
+  sentences,
+  introOutroFocus,
+  totalFrames,
   children,
 }) => {
   const frame = useCurrentFrame();
   const { fps, width, height } = useVideoConfig();
 
-  const activeIdx = resolveActiveWordIndex(words, frame);
-  if (activeIdx < 0) {
+  const [fx = 660, fy = 240, fw = 600, fh = 600] = introOutroFocus;
+  const heroCenter = { x: fx + fw / 2, y: fy + fh / 2 };
+
+  if (sentences.length === 0) {
     return <AbsoluteFill>{children}</AbsoluteFill>;
   }
 
-  const activeWord = words[activeIdx];
-  const prevWord = activeIdx > 0 ? words[activeIdx - 1] : activeWord;
+  const firstSentence = sentences[0];
+  const lastSentence = sentences[sentences.length - 1];
+  const inIntroGap =
+    frame < INTRO_OUTRO_WINDOW_FRAMES && frame < firstSentence.startFrame;
+  const inOutroGap =
+    frame > totalFrames - INTRO_OUTRO_WINDOW_FRAMES &&
+    frame > lastSentence.endFrame;
 
-  const localFrame = Math.max(0, frame - activeWord.startFrame);
+  const activeIdx = resolveActiveSentenceIndex(sentences, frame);
+  const activeSentence = sentences[activeIdx];
+  const prevSentence = activeIdx > 0 ? sentences[activeIdx - 1] : activeSentence;
 
-  const focusX = interpolate(
-    frame,
-    [activeWord.startFrame, activeWord.startFrame + PAN_TRANSITION_FRAMES],
-    [prevWord.x, activeWord.x],
-    {
-      extrapolateLeft: 'clamp',
-      extrapolateRight: 'clamp',
-      easing: Easing.out(Easing.cubic),
-    },
-  );
+  const activeCenter = getSentenceCenter(activeSentence);
+  const prevCenter =
+    activeIdx === 0 && firstSentence.startFrame > 0
+      ? heroCenter
+      : getSentenceCenter(prevSentence);
 
-  const focusY = interpolate(
-    frame,
-    [activeWord.startFrame, activeWord.startFrame + PAN_TRANSITION_FRAMES],
-    [prevWord.y, activeWord.y],
-    {
-      extrapolateLeft: 'clamp',
-      extrapolateRight: 'clamp',
-      easing: Easing.out(Easing.cubic),
-    },
-  );
+  let focusX = activeCenter.x;
+  let focusY = activeCenter.y;
+  let localFrame = Math.max(0, frame - activeSentence.startFrame);
+
+  if (inIntroGap) {
+    focusX = heroCenter.x;
+    focusY = heroCenter.y;
+    localFrame = frame;
+  } else if (inOutroGap) {
+    const outroStart = lastSentence.endFrame;
+    focusX = interpolate(
+      frame,
+      [outroStart, outroStart + PAN_TRANSITION_FRAMES],
+      [activeCenter.x, heroCenter.x],
+      {
+        extrapolateLeft: 'clamp',
+        extrapolateRight: 'clamp',
+        easing: Easing.out(Easing.cubic),
+      },
+    );
+    focusY = interpolate(
+      frame,
+      [outroStart, outroStart + PAN_TRANSITION_FRAMES],
+      [activeCenter.y, heroCenter.y],
+      {
+        extrapolateLeft: 'clamp',
+        extrapolateRight: 'clamp',
+        easing: Easing.out(Easing.cubic),
+      },
+    );
+    localFrame = Math.max(0, frame - outroStart);
+  } else {
+    focusX = interpolate(
+      frame,
+      [
+        activeSentence.startFrame,
+        activeSentence.startFrame + PAN_TRANSITION_FRAMES,
+      ],
+      [prevCenter.x, activeCenter.x],
+      {
+        extrapolateLeft: 'clamp',
+        extrapolateRight: 'clamp',
+        easing: Easing.out(Easing.cubic),
+      },
+    );
+    focusY = interpolate(
+      frame,
+      [
+        activeSentence.startFrame,
+        activeSentence.startFrame + PAN_TRANSITION_FRAMES,
+      ],
+      [prevCenter.y, activeCenter.y],
+      {
+        extrapolateLeft: 'clamp',
+        extrapolateRight: 'clamp',
+        easing: Easing.out(Easing.cubic),
+      },
+    );
+  }
 
   const zoomSpring = spring({
     frame: localFrame,
     fps,
     config: {
       damping: 18,
-      stiffness: 90,
-      mass: 0.9,
+      stiffness: 85,
+      mass: 0.95,
     },
   });
 
-  const targetScale = activeWord.highlight !== null ? 1.18 : 1.14;
-  const scale = interpolate(zoomSpring, [0, 1], [1.06, targetScale]);
+  const hasHighlight =
+    !inIntroGap &&
+    !inOutroGap &&
+    activeSentence.words.some((w) => w.highlight !== null);
+  const targetScale = hasHighlight ? 1.12 : 1.07;
+  const scale = interpolate(zoomSpring, [0, 1], [1.0, targetScale]);
 
-  // Parallax camera pan towards the active word's spatial coordinates
-  const panFromWordX = (0.5 - focusX) * width * 0.28;
-  const panFromWordY = (0.5 - focusY) * height * 0.22;
-
-  // Gentle deterministic dreamcore drift
-  const driftX = Math.sin(frame / 45) * 10;
-  const driftY = Math.cos(frame / 55) * 8;
-
-  const translateX = panFromWordX + driftX;
-  const translateY = panFromWordY + driftY;
+  const driftX = Math.sin(frame / 45) * 8;
+  const driftY = Math.cos(frame / 55) * 6;
 
   return (
     <AbsoluteFill
       style={{
-        transform: `translate3d(${translateX.toFixed(2)}px, ${translateY.toFixed(2)}px, 0) scale(${scale.toFixed(4)})`,
-        transformOrigin: 'center center',
+        transform: `translate3d(${(width / 2 + driftX).toFixed(2)}px, ${(height / 2 + driftY).toFixed(2)}px, 0) scale(${scale.toFixed(4)}) translate3d(${(-focusX).toFixed(2)}px, ${(-focusY).toFixed(2)}px, 0)`,
+        transformOrigin: '0 0',
         willChange: 'transform',
       }}
     >

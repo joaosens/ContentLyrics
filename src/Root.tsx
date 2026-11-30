@@ -2,9 +2,10 @@ import React from 'react';
 import { Composition } from 'remotion';
 import defaultLyricsData from '../data/lyrics_payload.json';
 import { MeowvibesiaComposition } from './compositions/MeowvibesiaComposition';
-import { MeowvibesiaPropsSchema, type MeowvibesiaProps } from './types/lyrics';
+import { MeowvibesiaPropsSchema } from './types/lyrics';
 
 const defaultLyrics = MeowvibesiaPropsSchema.parse(defaultLyricsData);
+const FPS = 30;
 
 export const RemotionRoot: React.FC = () => {
   return (
@@ -13,28 +14,26 @@ export const RemotionRoot: React.FC = () => {
       component={MeowvibesiaComposition}
       width={1080}
       height={1920}
-      fps={defaultLyrics.fps}
-      durationInFrames={defaultLyrics.durationInFrames}
+      fps={FPS}
+      durationInFrames={defaultLyrics.total_frames}
       schema={MeowvibesiaPropsSchema}
       defaultProps={defaultLyrics}
       calculateMetadata={({ props }) => {
-        const fps = props.fps || 30;
-        const lastWordEnd =
-          props.words.length > 0
-            ? props.words[props.words.length - 1].endFrame
+        const lastSentenceEnd =
+          props.sentences.length > 0
+            ? props.sentences[props.sentences.length - 1].endFrame
             : 0;
         const durationInFrames = Math.max(
-          props.durationInFrames,
-          lastWordEnd + fps,
+          props.total_frames,
+          lastSentenceEnd + FPS,
         );
 
         return {
-          fps,
+          fps: FPS,
           durationInFrames,
           props: {
             ...props,
-            fps,
-            durationInFrames,
+            total_frames: durationInFrames,
           },
         };
       }}

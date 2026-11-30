@@ -1,13 +1,7 @@
 import React from 'react';
 import { loadFont } from '@remotion/google-fonts/PlayfairDisplay';
-import {
-  AbsoluteFill,
-  Easing,
-  interpolate,
-  useCurrentFrame,
-  useVideoConfig,
-} from 'remotion';
-import type { LyricWord } from '../types/lyrics';
+import { AbsoluteFill, Easing, interpolate, useCurrentFrame } from 'remotion';
+import type { LyricSentence } from '../types/lyrics';
 import { LyricVfx } from './vfx/LyricVfx';
 
 const { fontFamily } = loadFont('normal', {
@@ -16,29 +10,30 @@ const { fontFamily } = loadFont('normal', {
 });
 
 interface KineticLyricsProps {
-  words: LyricWord[];
+  sentences: LyricSentence[];
 }
 
-const FADE_IN_FRAMES = 6;
-const FADE_OUT_FRAMES = 16;
+const BOX_FADE_IN = 8;
+const BOX_FADE_OUT = 18;
+const WORD_FADE_IN = 6;
 
-export const KineticLyrics: React.FC<KineticLyricsProps> = ({ words }) => {
+export const KineticLyrics: React.FC<KineticLyricsProps> = ({ sentences }) => {
   const frame = useCurrentFrame();
-  const { width, height } = useVideoConfig();
 
   return (
-    <AbsoluteFill style={{ pointerEvents: 'none' }}>
-      {words.map((item) => {
-        const enterStart = item.startFrame - FADE_IN_FRAMES;
-        const safeEnd = Math.max(item.startFrame + 1, item.endFrame);
-        const exitEnd = safeEnd + FADE_OUT_FRAMES;
+    <AbsoluteFill style={{ pointerEvents: 'none', overflow: 'visible' }}>
+      {sentences.map((sentence, sIdx) => {
+        const boxEnterStart = sentence.startFrame - BOX_FADE_IN;
+        const boxSafeEnd = Math.max(sentence.startFrame + 1, sentence.endFrame);
+        const boxExitEnd = boxSafeEnd + BOX_FADE_OUT;
 
-        if (frame < enterStart || frame > exitEnd) {
+        if (frame < boxEnterStart || frame > boxExitEnd) {
           return null;
         }
-        const opacity = interpolate(
+
+        const boxOpacity = interpolate(
           frame,
-          [enterStart, item.startFrame, safeEnd, exitEnd],
+          [boxEnterStart, sentence.startFrame, boxSafeEnd, boxExitEnd],
           [0, 1, 1, 0],
           {
             extrapolateLeft: 'clamp',
@@ -47,85 +42,133 @@ export const KineticLyrics: React.FC<KineticLyricsProps> = ({ words }) => {
           },
         );
 
-        const blurPx = interpolate(
+        const boxTranslateY = interpolate(
           frame,
-          [enterStart, item.startFrame, safeEnd, exitEnd],
-          [14, 0, 0, 12],
+          [boxEnterStart, sentence.startFrame, boxSafeEnd, boxExitEnd],
+          [16, 0, -2, -14],
           {
             extrapolateLeft: 'clamp',
             extrapolateRight: 'clamp',
           },
         );
-
-        const translateY = interpolate(
-          frame,
-          [enterStart, item.startFrame, safeEnd, exitEnd],
-          [18, 0, -4, -14],
-          {
-            extrapolateLeft: 'clamp',
-            extrapolateRight: 'clamp',
-          },
-        );
-
-        const wordScale = interpolate(
-          frame,
-          [enterStart, item.startFrame],
-          [0.94, 1],
-          {
-            extrapolateLeft: 'clamp',
-            extrapolateRight: 'clamp',
-            easing: Easing.out(Easing.cubic),
-          },
-        );
-
-        const isHighlighted = item.highlight !== null;
-        const baseColor =
-          item.highlight?.type === 'color' ? item.highlight.value : '#F7F3EE';
-
-        const baseShadow =
-          item.highlight?.type === 'color'
-            ? `0 0 24px ${item.highlight.value}aa, 0 4px 28px rgba(0, 0, 0, 0.8)`
-            : '0 0 20px rgba(255, 244, 236, 0.42), 0 4px 26px rgba(0, 0, 0, 0.78)';
-
-        const textStyle: React.CSSProperties = {
-          fontFamily: `${fontFamily}, "Playfair Display", Georgia, serif`,
-          fontSize: isHighlighted ? 84 : 76,
-          fontWeight: isHighlighted ? 600 : 400,
-          fontStyle: isHighlighted ? 'italic' : 'normal',
-          letterSpacing: '0.03em',
-          lineHeight: 1.1,
-          color: baseColor,
-          textShadow: baseShadow,
-          filter: blurPx > 0.05 ? `blur(${blurPx.toFixed(2)}px)` : undefined,
-          whiteSpace: 'nowrap',
-          userSelect: 'none',
-        };
-
-        const localFrame = Math.max(0, frame - item.startFrame);
 
         return (
           <div
-            key={`${item.index}-${item.startFrame}`}
+            key={`${sentence.sentence_index ?? sIdx}-${sentence.startFrame}`}
             style={{
               position: 'absolute',
-              left: item.x * width,
-              top: item.y * height,
-              opacity,
-              transform: `translate(-50%, -50%) translateY(${translateY.toFixed(2)}px) scale(${wordScale.toFixed(4)})`,
-              willChange: 'transform, opacity, filter',
+              left: sentence.box_x,
+              top: sentence.box_y,
+              width: sentence.box_width,
+              height: sentence.box_height,
+              display: 'flex',
+              flexWrap: 'wrap',
+              alignItems: 'center',
+              alignContent: 'center',
+              justifyContent: 'center',
+              gap: '10px 18px',
+              padding: '16px 24px',
+              boxSizing: 'border-box',
+              textAlign: 'center',
+              opacity: boxOpacity,
+              transform: `translateY(${boxTranslateY.toFixed(2)}px)`,
+              willChange: 'transform, opacity',
             }}
           >
-            {item.highlight?.type === 'vfx' ? (
-              <LyricVfx
-                text={item.word}
-                effect={item.highlight.value}
-                wordIndex={item.index}
-                localFrame={localFrame}
-                baseStyle={textStyle}
-              />
-            ) : (
-              <span style={textStyle}>{item.word}</span>
-            )}
+            {sentence.words.map((item, wIdx) => {
+              const wordEnterStart = item.startFrame - WORD_FADE_IN;
+              const wordSafeEnd = Math.max(item.startFrame + 1, item.endFrame);
+              const isActive =
+                frame >= item.startFrame && frame <= wordSafeEnd;
+
+              const wordOpacity = interpolate(
+                frame,
+                [wordEnterStart, item.startFrame],
+                [0.25, 1],
+                {
+                  extrapolateLeft: 'clamp',
+                  extrapolateRight: 'clamp',
+                  easing: Easing.out(Easing.ease),
+                },
+              );
+
+              const blurPx = interpolate(
+                frame,
+                [wordEnterStart, item.startFrame],
+                [10, 0],
+                {
+                  extrapolateLeft: 'clamp',
+                  extrapolateRight: 'clamp',
+                },
+              );
+
+              const wordScale = isActive
+                ? interpolate(
+                    frame,
+                    [item.startFrame, wordSafeEnd],
+                    [1.04, 1.0],
+                    {
+                      extrapolateLeft: 'clamp',
+                      extrapolateRight: 'clamp',
+                    },
+                  )
+                : 1;
+
+              const isHighlighted = item.highlight !== null;
+              const baseColor =
+                item.highlight?.type === 'color'
+                  ? item.highlight.value
+                  : isActive
+                    ? '#FFFFFF'
+                    : '#EDE7E1';
+
+              const baseShadow =
+                item.highlight?.type === 'color'
+                  ? `0 0 24px ${item.highlight.value}aa, 0 4px 28px rgba(0, 0, 0, 0.85)`
+                  : isActive
+                    ? '0 0 22px rgba(255, 244, 236, 0.56), 0 4px 26px rgba(0, 0, 0, 0.82)'
+                    : '0 0 14px rgba(255, 244, 236, 0.28), 0 4px 22px rgba(0, 0, 0, 0.78)';
+
+              const textStyle: React.CSSProperties = {
+                fontFamily: `${fontFamily}, "Playfair Display", Georgia, serif`,
+                fontSize: isHighlighted ? 62 : 56,
+                fontWeight: isHighlighted || isActive ? 600 : 400,
+                fontStyle: isHighlighted ? 'italic' : 'normal',
+                letterSpacing: '0.025em',
+                lineHeight: 1.2,
+                color: baseColor,
+                textShadow: baseShadow,
+                filter:
+                  blurPx > 0.05 ? `blur(${blurPx.toFixed(2)}px)` : undefined,
+                userSelect: 'none',
+              };
+
+              const wordKey = item.index ?? wIdx;
+              const localFrame = Math.max(0, frame - item.startFrame);
+
+              return (
+                <span
+                  key={`${wordKey}-${item.startFrame}`}
+                  style={{
+                    display: 'inline-block',
+                    opacity: wordOpacity,
+                    transform: `scale(${wordScale.toFixed(4)})`,
+                  }}
+                >
+                  {item.highlight?.type === 'vfx' ? (
+                    <LyricVfx
+                      text={item.word}
+                      effect={item.highlight.value}
+                      wordIndex={wordKey}
+                      localFrame={localFrame}
+                      baseStyle={textStyle}
+                    />
+                  ) : (
+                    <span style={textStyle}>{item.word}</span>
+                  )}
+                </span>
+              );
+            })}
           </div>
         );
       })}
