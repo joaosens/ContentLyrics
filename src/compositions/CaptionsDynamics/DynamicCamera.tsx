@@ -7,7 +7,10 @@ import {
   useCurrentFrame,
   useVideoConfig,
 } from 'remotion';
-import type { LyricSentence } from '../../types/lyrics';
+import {
+  getSentenceBoxSize,
+  type LyricSentence,
+} from '../../types/lyrics';
 
 interface DynamicCameraProps {
   sentences: LyricSentence[];
@@ -46,9 +49,10 @@ function resolveActiveSentenceIndex(
 }
 
 function getSentenceCenter(sentence: LyricSentence): { x: number; y: number } {
+  const { width, height } = getSentenceBoxSize(sentence);
   return {
-    x: sentence.box_x + sentence.box_width / 2,
-    y: sentence.box_y + sentence.box_height / 2,
+    x: sentence.box_x + width / 2,
+    y: sentence.box_y + height / 2,
   };
 }
 

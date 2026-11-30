@@ -2,7 +2,10 @@ import React from 'react';
 import { loadFont } from '@remotion/google-fonts/PlayfairDisplay';
 import { Easing, interpolate, useCurrentFrame } from 'remotion';
 import { LyricVfx } from '../../components/vfx/LyricVfx';
-import type { LyricSentence } from '../../types/lyrics';
+import {
+  getSentenceBoxSize,
+  type LyricSentence,
+} from '../../types/lyrics';
 import { WORLD_HEIGHT, WORLD_WIDTH } from './constants';
 
 const { fontFamily } = loadFont('normal', {
@@ -40,6 +43,8 @@ export const StaticLyrics: React.FC<StaticLyricsProps> = ({ sentences }) => {
           return null;
         }
 
+        const { width: boxW, height: boxH } = getSentenceBoxSize(sentence);
+
         const boxOpacity = interpolate(
           frame,
           [enterStart, sentence.startFrame, safeEnd, exitEnd],
@@ -51,6 +56,8 @@ export const StaticLyrics: React.FC<StaticLyricsProps> = ({ sentences }) => {
           },
         );
 
+        const baseFontSize = boxW <= 350 ? 30 : boxW >= 800 ? 46 : 38;
+
         return (
           <div
             key={`${sentence.sentence_index ?? sIdx}-${sentence.startFrame}`}
@@ -58,15 +65,15 @@ export const StaticLyrics: React.FC<StaticLyricsProps> = ({ sentences }) => {
               position: 'absolute',
               left: sentence.box_x,
               top: sentence.box_y,
-              width: sentence.box_width,
-              height: sentence.box_height,
+              width: boxW,
+              height: boxH,
               display: 'flex',
               flexWrap: 'wrap',
               alignItems: 'center',
               alignContent: 'center',
               justifyContent: 'center',
               gap: '6px 12px',
-              padding: '16px 40px',
+              padding: '12px 24px',
               boxSizing: 'border-box',
               textAlign: 'center',
               opacity: boxOpacity,
@@ -105,7 +112,7 @@ export const StaticLyrics: React.FC<StaticLyricsProps> = ({ sentences }) => {
 
               const textStyle: React.CSSProperties = {
                 fontFamily: `${fontFamily}, "Playfair Display", Georgia, serif`,
-                fontSize: isHighlighted ? 40 : 36,
+                fontSize: isHighlighted ? baseFontSize + 4 : baseFontSize,
                 fontWeight: isHighlighted || isActive ? 600 : 400,
                 fontStyle: isHighlighted ? 'italic' : 'normal',
                 letterSpacing: '0.02em',

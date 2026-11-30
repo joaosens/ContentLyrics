@@ -1,7 +1,10 @@
 import React from 'react';
 import { loadFont } from '@remotion/google-fonts/PlayfairDisplay';
 import { AbsoluteFill, Easing, interpolate, useCurrentFrame } from 'remotion';
-import type { LyricSentence } from '../../types/lyrics';
+import {
+  getSentenceBoxSize,
+  type LyricSentence,
+} from '../../types/lyrics';
 import { LyricVfx } from '../../components/vfx/LyricVfx';
 
 const { fontFamily } = loadFont('normal', {
@@ -52,6 +55,8 @@ export const KineticLyrics: React.FC<KineticLyricsProps> = ({ sentences }) => {
           },
         );
 
+        const { width: boxW, height: boxH } = getSentenceBoxSize(sentence);
+
         return (
           <div
             key={`${sentence.sentence_index ?? sIdx}-${sentence.startFrame}`}
@@ -59,8 +64,8 @@ export const KineticLyrics: React.FC<KineticLyricsProps> = ({ sentences }) => {
               position: 'absolute',
               left: sentence.box_x,
               top: sentence.box_y,
-              width: sentence.box_width,
-              height: sentence.box_height,
+              width: boxW,
+              height: boxH,
               display: 'flex',
               flexWrap: 'wrap',
               alignItems: 'center',

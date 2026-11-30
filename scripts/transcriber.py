@@ -28,6 +28,11 @@ DATA_DIR = ROOT_DIR / "data"
 INDEX_LYRICS_PATH = ROOT_DIR / "INDEX_LYRICS.md"
 
 FPS = 30
+BOX_PROFILES: dict[str, tuple[int, int]] = {
+    "SMALL": (300, 150),
+    "MEDIUM": (600, 250),
+    "LARGE": (900, 400),
+}
 HEX_COLOR_RE = re.compile(r"^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$")
 VFX_NAME_RE = re.compile(r"^[a-zA-Z0-9_-]+$")
 
@@ -77,6 +82,7 @@ class LayoutConfig:
     forbidden_zones: tuple[Rect, ...]
     intro_outro_focus: Rect
     max_retries: int
+    min_sentence_distance: float = 700.0
 
 
 def parse_rect(raw: str, label: str) -> Rect:
@@ -112,6 +118,7 @@ def load_layout_config() -> LayoutConfig:
     box_width = int(os.getenv("SUBTITLE_BOX_WIDTH", "600"))
     box_height = int(os.getenv("SUBTITLE_BOX_HEIGHT", "300"))
     max_retries = int(os.getenv("MAX_COLLISION_RETRIES", "5000"))
+    min_sentence_distance = float(os.getenv("MIN_SENTENCE_DISTANCE", "700"))
 
     forbidden_raw = os.getenv("FORBIDDEN_ZONES", "")
     focus_raw = os.getenv("INTRO_OUTRO_FOCUS_ZONE", "660,240,600,600")
@@ -124,41 +131,68 @@ def load_layout_config() -> LayoutConfig:
         forbidden_zones=parse_forbidden_zones(forbidden_raw),
         intro_outro_focus=parse_rect(focus_raw, "INTRO_OUTRO_FOCUS_ZONE"),
         max_retries=max(1, max_retries),
+        min_sentence_distance=max(0.0, min_sentence_distance),
     )
 
 
-def find_free_box_position(config: LayoutConfig, rng: random.Random) -> tuple[int, int]:
-    """Find a random (box_x, box_y) inside BG bounds that never collides with forbidden zones."""
-    max_x = config.bg_width - config.box_width
-    max_y = config.bg_height - config.box_height
-    if max_x < 0 or max_y < 0:
+def _is_valid_box_placement(
+    candidate: Rect,
+    config: LayoutConfig,
+    prev_center: tuple[float, float] | None,
+) -> bool:
+    """Check AABB non-collision against forbidden zones and minimum distance from previous center."""
+    if any(candidate.intersects(zone) for zone in config.forbidden_zones):
+        return False
+    if prev_center is not None:
+        center = (candidate.x + candidate.w / 2.0, candidate.y + candidate.h / 2.0)
+        if math.dist(center, prev_center) <= config.min_sentence_distance:
+            return False
+    return True
+
+
+def find_free_box_position(
+    config: LayoutConfig,
+    rng: random.Random,
+    prev_center: tuple[float, float] | None = None,
+) -> tuple[int, int, int, int]:
+    """Select a box size profile (SMALL/MEDIUM/LARGE) and find a non-colliding far-enough position."""
+    profiles = rng.sample(list(BOX_PROFILES.values()), k=len(BOX_PROFILES))
+    fitting_profiles = [
+        (bw, bh) for bw, bh in profiles if bw <= config.bg_width and bh <= config.bg_height
+    ]
+    if not fitting_profiles:
         raise CollisionError(
-            f"Box ({config.box_width}x{config.box_height}) excede o tamanho do BG "
-            f"({config.bg_width}x{config.bg_height})."
+            f"Nenhum perfil de box cabe no tamanho do BG ({config.bg_width}x{config.bg_height})."
         )
 
-    for _ in range(config.max_retries):
-        x = rng.randint(0, max_x)
-        y = rng.randint(0, max_y)
-        candidate = Rect(x=x, y=y, w=config.box_width, h=config.box_height)
-        if not any(candidate.intersects(zone) for zone in config.forbidden_zones):
-            return x, y
+    for box_w, box_h in fitting_profiles:
+        max_x = config.bg_width - box_w
+        max_y = config.bg_height - box_h
+        for _ in range(config.max_retries):
+            x = rng.randint(0, max_x)
+            y = rng.randint(0, max_y)
+            candidate = Rect(x=x, y=y, w=box_w, h=box_h)
+            if _is_valid_box_placement(candidate, config, prev_center):
+                return x, y, box_w, box_h
 
-    # Deterministic grid scan fallback before declaring impossibility
+    # Deterministic grid scan fallback across profiles before declaring impossibility
     step = 10
-    candidates: list[tuple[int, int]] = []
-    for y in range(0, max_y + 1, step):
-        for x in range(0, max_x + 1, step):
-            candidate = Rect(x=x, y=y, w=config.box_width, h=config.box_height)
-            if not any(candidate.intersects(zone) for zone in config.forbidden_zones):
-                candidates.append((x, y))
-
-    if candidates:
-        return rng.choice(candidates)
+    for box_w, box_h in fitting_profiles:
+        max_x = config.bg_width - box_w
+        max_y = config.bg_height - box_h
+        candidates: list[tuple[int, int]] = []
+        for y in range(0, max_y + 1, step):
+            for x in range(0, max_x + 1, step):
+                candidate = Rect(x=x, y=y, w=box_w, h=box_h)
+                if _is_valid_box_placement(candidate, config, prev_center):
+                    candidates.append((x, y))
+        if candidates:
+            x, y = rng.choice(candidates)
+            return x, y, box_w, box_h
 
     raise CollisionError(
-        "Impossível posicionar box da legenda sem colisão: todas as coordenadas do BG "
-        f"({config.bg_width}x{config.bg_height}) colidem com FORBIDDEN_ZONES."
+        "Impossível posicionar box da legenda sem colisão e com distância mínima "
+        f">{config.min_sentence_distance}px no BG ({config.bg_width}x{config.bg_height})."
     )
 
 
@@ -425,9 +459,11 @@ def align_and_build_sentences(
     sentences: list[dict[str, Any]] = []
     global_word_idx = 0
     max_end_frame = 0
+    prev_center: tuple[float, float] | None = None
 
     for sentence_idx, (line_text, line_words) in enumerate(zip(lines, grouped_lines)):
-        box_x, box_y = find_free_box_position(config, rng)
+        box_x, box_y, box_w, box_h = find_free_box_position(config, rng, prev_center)
+        prev_center = (box_x + box_w / 2.0, box_y + box_h / 2.0)
         sentence_words: list[dict[str, Any]] = []
 
         for word_text, start_sec, end_sec in line_words:
@@ -456,8 +492,8 @@ def align_and_build_sentences(
                 "endFrame": sentence_words[-1]["endFrame"],
                 "box_x": box_x,
                 "box_y": box_y,
-                "box_width": config.box_width,
-                "box_height": config.box_height,
+                "box_w": box_w,
+                "box_h": box_h,
                 "words": sentence_words,
             }
         )
@@ -511,7 +547,7 @@ def print_indexed_words(sentences: list[dict[str, Any]]) -> None:
             f"[{sentence['sentence_index']}]",
             sentence["text"],
             f"{sentence['startFrame']} -> {sentence['endFrame']}",
-            f"({sentence['box_x']}, {sentence['box_y']})",
+            f"({sentence['box_x']}, {sentence['box_y']}) [{sentence['box_w']}x{sentence['box_h']}]",
         )
     console.print(table)
     console.print(f"[dim]Índice completo salvo em {INDEX_LYRICS_PATH.name}[/dim]\n")

@@ -31,8 +31,10 @@ export const LyricSentenceSchema = z.object({
   endFrame: z.number().int().positive(),
   box_x: z.number(),
   box_y: z.number(),
-  box_width: z.number().positive().default(600),
-  box_height: z.number().positive().default(300),
+  box_w: z.number().positive().optional(),
+  box_h: z.number().positive().optional(),
+  box_width: z.number().positive().optional(),
+  box_height: z.number().positive().optional(),
   words: z.array(LyricWordSchema).min(1),
 });
 
@@ -51,3 +53,13 @@ export type LyricHighlight = z.infer<typeof LyricHighlightSchema>;
 export type LyricWord = z.infer<typeof LyricWordSchema>;
 export type LyricSentence = z.infer<typeof LyricSentenceSchema>;
 export type MeowvibesiaProps = z.infer<typeof MeowvibesiaPropsSchema>;
+
+export function getSentenceBoxSize(sentence: LyricSentence): {
+  width: number;
+  height: number;
+} {
+  return {
+    width: sentence.box_w ?? sentence.box_width ?? 600,
+    height: sentence.box_h ?? sentence.box_height ?? 250,
+  };
+}
