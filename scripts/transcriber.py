@@ -243,10 +243,10 @@ def load_audio_mono_16k(audio_path: Path) -> tuple[np.ndarray, float]:
     return samples, duration_sec
 
 
-def resolve_public_audio_name(audio_path: Path) -> str:
-    """Ensure audio resides in assets/ and return its relative path."""
+def resolve_public_asset_name(asset_path: Path) -> str:
+    """Ensure media asset resides in assets/ and return its relative path."""
     ASSETS_DIR.mkdir(parents=True, exist_ok=True)
-    resolved = audio_path.resolve()
+    resolved = asset_path.resolve()
     assets_resolved = ASSETS_DIR.resolve()
     try:
         return resolved.relative_to(assets_resolved).as_posix()
@@ -254,6 +254,31 @@ def resolve_public_audio_name(audio_path: Path) -> str:
         target = ASSETS_DIR / resolved.name
         shutil.copy2(resolved, target)
         return target.name
+
+
+def prompt_existing_file(
+    cli_value: str | None,
+    default_value: str,
+    prompt_label: str,
+    missing_label: str,
+    non_interactive: bool,
+) -> Path:
+    """Resolve an input file from CLI argument, default, or interactive prompt."""
+    if cli_value:
+        raw_input = cli_value
+    elif non_interactive:
+        raw_input = default_value
+    else:
+        while True:
+            raw_input = Prompt.ask(prompt_label, default=default_value)
+            if resolve_input_path(raw_input).is_file():
+                break
+            console.print(f"[red]{missing_label} não encontrado: {raw_input}[/red]")
+
+    resolved = resolve_input_path(raw_input)
+    if not resolved.is_file():
+        raise AlignmentError(f"{missing_label} não encontrado: {resolved}")
+    return resolved
 
 
 def read_lyric_lines(lyrics_path: Path) -> list[str]:
@@ -531,6 +556,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--audio", type=str, default=None, help="Caminho do áudio (.mp3).")
     parser.add_argument("--lyrics", type=str, default=None, help="Caminho da letra oficial (.txt).")
+    parser.add_argument("--bg-video", type=str, default=None, help="Caminho do vídeo de fundo (.mp4).")
     parser.add_argument("--mute", type=str, choices=["s", "n", "S", "N"], default=None, help="Mutar vídeo de fundo (S/N).")
     parser.add_argument("--model", type=str, default=None, help="Modelo Whisper (tiny, base, small, medium).")
     parser.add_argument("--language", type=str, default=None, help="Idioma da música (ex: en, pt).")
@@ -549,6 +575,12 @@ def main() -> None:
     language = args.language or os.getenv("ALIGN_LANGUAGE", "en")
     default_audio = os.getenv("DEFAULT_AUDIO_PATH", "assets/audio.mp3")
     default_lyrics = os.getenv("DEFAULT_LYRICS_PATH", "assets/lyrics.txt")
+    env_bg_video = os.getenv("DEFAULT_BG_VIDEO", "bg.mp4")
+    default_bg_video = (
+        env_bg_video
+        if resolve_input_path(env_bg_video).is_file() or "/" in env_bg_video or "\\" in env_bg_video
+        else f"assets/{env_bg_video}"
+    )
 
     console.print(
         Panel.fit(
@@ -562,35 +594,30 @@ def main() -> None:
         layout_config = load_layout_config()
         rng = random.Random(args.seed)
 
-        # 1. Input de áudio, letra oficial (.txt) e mute do vídeo de fundo
-        if args.audio:
-            audio_input = args.audio
-        elif args.non_interactive:
-            audio_input = default_audio
-        else:
-            while True:
-                audio_input = Prompt.ask("Caminho do arquivo de áudio", default=default_audio)
-                if resolve_input_path(audio_input).is_file():
-                    break
-                console.print(f"[red]Áudio não encontrado: {audio_input}[/red]")
-
-        audio_path = resolve_input_path(audio_input)
-        if not audio_path.is_file():
-            raise AlignmentError(f"Arquivo de áudio não encontrado: {audio_path}")
-
-        if args.lyrics:
-            lyrics_input = args.lyrics
-        elif args.non_interactive:
-            lyrics_input = default_lyrics
-        else:
-            while True:
-                lyrics_input = Prompt.ask("Caminho do arquivo .txt (letra oficial)", default=default_lyrics)
-                if resolve_input_path(lyrics_input).is_file():
-                    break
-                console.print(f"[red]Arquivo de letra não encontrado: {lyrics_input}[/red]")
-
-        lyrics_path = resolve_input_path(lyrics_input)
+        # 1. Input de áudio, letra oficial (.txt), vídeo de fundo e mute
+        audio_path = prompt_existing_file(
+            args.audio,
+            default_audio,
+            "Caminho do arquivo de áudio",
+            "Arquivo de áudio",
+            args.non_interactive,
+        )
+        lyrics_path = prompt_existing_file(
+            args.lyrics,
+            default_lyrics,
+            "Caminho do arquivo .txt (letra oficial)",
+            "Arquivo de letra",
+            args.non_interactive,
+        )
         lines = read_lyric_lines(lyrics_path)
+
+        bg_video_path = prompt_existing_file(
+            args.bg_video,
+            default_bg_video,
+            "Caminho do vídeo de fundo (.mp4)",
+            "Vídeo de fundo",
+            args.non_interactive,
+        )
 
         if args.mute is not None:
             mute_answer = args.mute.strip().upper()
@@ -604,7 +631,8 @@ def main() -> None:
             ).upper()
         is_muted = mute_answer == "S"
 
-        public_audio_file = resolve_public_audio_name(audio_path)
+        public_audio_file = resolve_public_asset_name(audio_path)
+        public_bg_video_file = resolve_public_asset_name(bg_video_path)
 
         # 2, 3 & 4. Forced Alignment + Frases + Posicionamento sem colisão
         console.print(
@@ -640,6 +668,7 @@ def main() -> None:
         output_path.parent.mkdir(parents=True, exist_ok=True)
         payload = {
             "audio_file": public_audio_file,
+            "bg_video_file": public_bg_video_file,
             "is_muted": is_muted,
             "total_duration_ms": total_duration_ms,
             "total_frames": total_frames,
@@ -655,9 +684,9 @@ def main() -> None:
             Panel.fit(
                 f"[bold green]Payload salvo com sucesso![/bold green]\n"
                 f"Arquivo: [white]{output_path.relative_to(ROOT_DIR)}[/white]\n"
+                f"BG Video: [cyan]{public_bg_video_file}[/cyan] | BG Muted: [cyan]{is_muted}[/cyan]\n"
                 f"Frases: [cyan]{len(sentences)}[/cyan] | Palavras: [cyan]{len(all_words)}[/cyan] | "
-                f"Duração: [cyan]{total_frames} frames ({total_duration_ms} ms)[/cyan] | "
-                f"BG Muted: [cyan]{is_muted}[/cyan]",
+                f"Duração: [cyan]{total_frames} frames ({total_duration_ms} ms)[/cyan]",
                 border_style="green",
             )
         )
