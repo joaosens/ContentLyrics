@@ -28,6 +28,10 @@ DATA_DIR = ROOT_DIR / "data"
 INDEX_LYRICS_PATH = ROOT_DIR / "INDEX_LYRICS.md"
 
 FPS = 30
+INTRO_OUTRO_GUARD_SECONDS = 5.0
+INTRO_OUTRO_FOCUS_MARGIN_PX = 80
+LYRIC_FADE_IN_BUFFER_FRAMES = 8
+LYRIC_FADE_OUT_BUFFER_FRAMES = 14
 BOX_PROFILES: dict[str, tuple[int, int]] = {
     "SMALL": (150, 75),
     "MEDIUM": (300, 150),
@@ -62,6 +66,19 @@ class Rect:
             and self.y < other.y + other.h
             and self.y + self.h > other.y
         )
+
+    @property
+    def center(self) -> tuple[float, float]:
+        """Return geometric center (x, y) of the rectangle."""
+        return (self.x + self.w / 2.0, self.y + self.h / 2.0)
+
+    def expanded(self, margin: int, max_width: int, max_height: int) -> Rect:
+        """Return a new Rect expanded by `margin` pixels clamped to canvas bounds."""
+        x1 = max(0, self.x - margin)
+        y1 = max(0, self.y - margin)
+        x2 = min(max_width, self.x + self.w + margin)
+        y2 = min(max_height, self.y + self.h + margin)
+        return Rect(x=x1, y=y1, w=max(0, x2 - x1), h=max(0, y2 - y1))
 
     def to_list(self) -> list[int]:
         return [self.x, self.y, self.w, self.h]
@@ -177,28 +194,96 @@ def load_layout_config() -> LayoutConfig:
     )
 
 
+def is_sentence_in_intro_or_outro(
+    start_frame: int,
+    end_frame: int,
+    total_frames: int,
+    fps: int = FPS,
+    guard_seconds: float = INTRO_OUTRO_GUARD_SECONDS,
+    fade_out_frames: int = 0,
+) -> bool:
+    """Return True if the sentence's visual lifetime overlaps the Intro or Outro window."""
+    intro_end_frame = int(round(max(0.0, guard_seconds) * fps))
+    outro_window_frames = max(intro_end_frame, max(0, fade_out_frames))
+    outro_start_frame = max(0, total_frames - outro_window_frames)
+
+    vis_start = max(0, start_frame - LYRIC_FADE_IN_BUFFER_FRAMES)
+    vis_end = end_frame + LYRIC_FADE_OUT_BUFFER_FRAMES
+    return vis_start < intro_end_frame or vis_end > outro_start_frame
+
+
 def _is_valid_box_placement(
     candidate: Rect,
     config: LayoutConfig,
     prev_center: tuple[float, float] | None,
     min_distance: float,
+    extra_forbidden_zones: tuple[Rect, ...] = (),
 ) -> bool:
-    """Check AABB non-collision against forbidden zones and conditional Euclidean distance."""
-    if any(candidate.intersects(zone) for zone in config.forbidden_zones):
+    """Check AABB non-collision against static/dynamic forbidden zones and Euclidean distance."""
+    all_forbidden = (*config.forbidden_zones, *extra_forbidden_zones)
+    if any(candidate.intersects(zone) for zone in all_forbidden):
         return False
     if prev_center is not None and min_distance > 0:
-        center = (candidate.x + candidate.w / 2.0, candidate.y + candidate.h / 2.0)
-        if math.dist(center, prev_center) < min_distance:
+        if math.dist(candidate.center, prev_center) < min_distance:
             return False
     return True
+
+
+def _collect_grid_candidates(
+    profile: BoxProfile,
+    config: LayoutConfig,
+    prev_center: tuple[float, float] | None,
+    extra_forbidden_zones: tuple[Rect, ...],
+    enforce_min_distance: bool = True,
+    step: int = 10,
+) -> list[tuple[int, int]]:
+    """Scan canvas on a grid and return valid (x, y) placements for a BoxProfile."""
+    max_x = config.bg_width - profile.width
+    max_y = config.bg_height - profile.height
+    min_dist = profile.min_distance if enforce_min_distance else 0.0
+    candidates: list[tuple[int, int]] = []
+    for y in range(0, max_y + 1, step):
+        for x in range(0, max_x + 1, step):
+            candidate = Rect(x=x, y=y, w=profile.width, h=profile.height)
+            if _is_valid_box_placement(
+                candidate,
+                config,
+                prev_center,
+                min_dist,
+                extra_forbidden_zones=extra_forbidden_zones,
+            ):
+                candidates.append((x, y))
+    return candidates
+
+
+def _pick_repulsed_candidate(
+    candidates: list[tuple[int, int]],
+    profile: BoxProfile,
+    avoid_center: tuple[float, float],
+    rng: random.Random,
+) -> tuple[int, int]:
+    """Pick from the farthest 15% of candidates relative to `avoid_center`."""
+    ranked = sorted(
+        candidates,
+        key=lambda pos: math.dist(
+            (pos[0] + profile.width / 2.0, pos[1] + profile.height / 2.0),
+            avoid_center,
+        ),
+        reverse=True,
+    )
+    top_count = max(1, math.ceil(len(ranked) * 0.15))
+    return rng.choice(ranked[:top_count])
 
 
 def find_free_box_position(
     config: LayoutConfig,
     rng: random.Random,
     prev_center: tuple[float, float] | None = None,
+    extra_forbidden_zones: tuple[Rect, ...] = (),
+    avoid_zone: Rect | None = None,
+    focus_margin_px: int = INTRO_OUTRO_FOCUS_MARGIN_PX,
 ) -> tuple[int, int, int, int]:
-    """Select weighted box profile (35% SMALL, 35% MEDIUM, 30% LARGE) and place safely."""
+    """Select weighted box profile and place safely, repelling from `avoid_zone` when set."""
     fitting_profiles = [
         profile
         for profile in config.box_profiles
@@ -215,30 +300,88 @@ def find_free_box_position(
     rng.shuffle(remaining)
     ordered_profiles = [primary, *remaining]
 
-    for profile in ordered_profiles:
-        max_x = config.bg_width - profile.width
-        max_y = config.bg_height - profile.height
-        for _ in range(config.max_retries):
-            x = rng.randint(0, max_x)
-            y = rng.randint(0, max_y)
-            candidate = Rect(x=x, y=y, w=profile.width, h=profile.height)
-            if _is_valid_box_placement(candidate, config, prev_center, profile.min_distance):
-                return x, y, profile.width, profile.height
-
-    # Deterministic grid scan fallback across profiles before declaring impossibility
-    step = 10
-    for profile in ordered_profiles:
-        max_x = config.bg_width - profile.width
-        max_y = config.bg_height - profile.height
-        candidates: list[tuple[int, int]] = []
-        for y in range(0, max_y + 1, step):
-            for x in range(0, max_x + 1, step):
+    if avoid_zone is None:
+        for profile in ordered_profiles:
+            max_x = config.bg_width - profile.width
+            max_y = config.bg_height - profile.height
+            for _ in range(config.max_retries):
+                x = rng.randint(0, max_x)
+                y = rng.randint(0, max_y)
                 candidate = Rect(x=x, y=y, w=profile.width, h=profile.height)
-                if _is_valid_box_placement(candidate, config, prev_center, profile.min_distance):
-                    candidates.append((x, y))
-        if candidates:
-            x, y = rng.choice(candidates)
-            return x, y, profile.width, profile.height
+                if _is_valid_box_placement(
+                    candidate,
+                    config,
+                    prev_center,
+                    profile.min_distance,
+                    extra_forbidden_zones=extra_forbidden_zones,
+                ):
+                    return x, y, profile.width, profile.height
+
+        for profile in ordered_profiles:
+            candidates = _collect_grid_candidates(
+                profile,
+                config,
+                prev_center,
+                extra_forbidden_zones=extra_forbidden_zones,
+                enforce_min_distance=True,
+            )
+            if candidates:
+                x, y = rng.choice(candidates)
+                return x, y, profile.width, profile.height
+    else:
+        avoid_center = avoid_zone.center
+        expanded_avoid = avoid_zone.expanded(
+            focus_margin_px,
+            config.bg_width,
+            config.bg_height,
+        )
+        strict_extra_zones = (*extra_forbidden_zones, expanded_avoid)
+
+        for profile in ordered_profiles:
+            max_x = config.bg_width - profile.width
+            max_y = config.bg_height - profile.height
+            rng_candidates: list[tuple[int, int]] = []
+            for _ in range(config.max_retries):
+                x = rng.randint(0, max_x)
+                y = rng.randint(0, max_y)
+                candidate = Rect(x=x, y=y, w=profile.width, h=profile.height)
+                if _is_valid_box_placement(
+                    candidate,
+                    config,
+                    prev_center,
+                    profile.min_distance,
+                    extra_forbidden_zones=strict_extra_zones,
+                ):
+                    rng_candidates.append((x, y))
+                    if len(rng_candidates) >= 24:
+                        break
+            if rng_candidates:
+                best_x, best_y = max(
+                    rng_candidates,
+                    key=lambda pos: math.dist(
+                        (pos[0] + profile.width / 2.0, pos[1] + profile.height / 2.0),
+                        avoid_center,
+                    ),
+                )
+                return best_x, best_y, profile.width, profile.height
+
+        fallback_tiers = (
+            (strict_extra_zones, True),
+            (strict_extra_zones, False),
+            ((*extra_forbidden_zones, avoid_zone), False),
+        )
+        for tier_zones, enforce_dist in fallback_tiers:
+            for profile in ordered_profiles:
+                candidates = _collect_grid_candidates(
+                    profile,
+                    config,
+                    prev_center,
+                    extra_forbidden_zones=tier_zones,
+                    enforce_min_distance=enforce_dist,
+                )
+                if candidates:
+                    x, y = _pick_repulsed_candidate(candidates, profile, avoid_center, rng)
+                    return x, y, profile.width, profile.height
 
     raise CollisionError(
         "Impossível posicionar box da legenda sem colisão e respeitando a distância "
@@ -510,6 +653,8 @@ def align_and_build_sentences(
     language: str,
     config: LayoutConfig,
     rng: random.Random,
+    fade_out_frames: int = 0,
+    intro_outro_guard_seconds: float = INTRO_OUTRO_GUARD_SECONDS,
 ) -> tuple[list[dict[str, Any]], int, int]:
     """Run forced alignment with stable-ts, group by sentence lines, and place non-colliding boxes."""
     audio_np, audio_duration = load_audio_mono_16k(audio_path)
@@ -544,16 +689,13 @@ def align_and_build_sentences(
 
     grouped_lines = reconcile_words_to_lines(lines, raw_words, audio_duration)
 
-    sentences: list[dict[str, Any]] = []
+    # Pass 1: compute word/sentence frame boundaries and total video duration
+    pending_sentences: list[dict[str, Any]] = []
     global_word_idx = 0
     max_end_frame = 0
-    prev_center: tuple[float, float] | None = None
 
     for sentence_idx, (line_text, line_words) in enumerate(zip(lines, grouped_lines)):
-        box_x, box_y, box_w, box_h = find_free_box_position(config, rng, prev_center)
-        prev_center = (box_x + box_w / 2.0, box_y + box_h / 2.0)
         sentence_words: list[dict[str, Any]] = []
-
         for word_text, start_sec, end_sec in line_words:
             start_frame = max(0, round(start_sec * FPS))
             end_frame = max(start_frame + 1, round(end_sec * FPS))
@@ -572,22 +714,54 @@ def align_and_build_sentences(
             )
             global_word_idx += 1
 
-        sentences.append(
+        pending_sentences.append(
             {
                 "sentence_index": sentence_idx,
                 "text": line_text,
                 "startFrame": sentence_words[0]["startFrame"],
                 "endFrame": sentence_words[-1]["endFrame"],
-                "box_x": box_x,
-                "box_y": box_y,
-                "box_w": box_w,
-                "box_h": box_h,
                 "words": sentence_words,
             }
         )
 
     total_duration_ms = round(audio_duration * 1000)
     total_frames = max(math.ceil(audio_duration * FPS), max_end_frame)
+
+    # Pass 2: compute spatial coordinates with dynamic Intro/Outro focus exclusion
+    sentences: list[dict[str, Any]] = []
+    prev_center: tuple[float, float] | None = None
+
+    for item in pending_sentences:
+        is_protected_window = is_sentence_in_intro_or_outro(
+            start_frame=item["startFrame"],
+            end_frame=item["endFrame"],
+            total_frames=int(total_frames),
+            fps=FPS,
+            guard_seconds=intro_outro_guard_seconds,
+            fade_out_frames=fade_out_frames,
+        )
+        box_x, box_y, box_w, box_h = find_free_box_position(
+            config,
+            rng,
+            prev_center,
+            avoid_zone=config.intro_outro_focus if is_protected_window else None,
+        )
+        prev_center = (box_x + box_w / 2.0, box_y + box_h / 2.0)
+
+        sentences.append(
+            {
+                "sentence_index": item["sentence_index"],
+                "text": item["text"],
+                "startFrame": item["startFrame"],
+                "endFrame": item["endFrame"],
+                "box_x": box_x,
+                "box_y": box_y,
+                "box_w": box_w,
+                "box_h": box_h,
+                "words": item["words"],
+            }
+        )
+
     return sentences, int(total_duration_ms), int(total_frames)
 
 
@@ -759,6 +933,12 @@ def main() -> None:
         public_audio_file = resolve_public_asset_name(audio_path)
         public_bg_video_file = resolve_public_asset_name(bg_video_path)
 
+        fade_out_frames = prompt_fade_out_frames(
+            args.fade_out,
+            args.non_interactive,
+            fps=FPS,
+        )
+
         # 2, 3 & 4. Forced Alignment + Frases + Posicionamento sem colisão
         console.print(
             f"[cyan]Alinhando {len(lines)} frase(s) de '{lyrics_path.name}' contra "
@@ -771,6 +951,22 @@ def main() -> None:
             language=language,
             config=layout_config,
             rng=rng,
+            fade_out_frames=fade_out_frames,
+        )
+        protected_count = sum(
+            1
+            for s in sentences
+            if is_sentence_in_intro_or_outro(
+                s["startFrame"],
+                s["endFrame"],
+                total_frames,
+                fps=FPS,
+                fade_out_frames=fade_out_frames,
+            )
+        )
+        console.print(
+            f"[green]Zonas temporais Intro/Outro:[/green] {protected_count}/{len(sentences)} frase(s) "
+            f"afastada(s) de INTRO_OUTRO_FOCUS_ZONE {layout_config.intro_outro_focus.to_list()}."
         )
 
         # 5. Exibição e injeção de highlights
@@ -787,12 +983,6 @@ def main() -> None:
 
         for idx, spec in highlights.items():
             all_words[idx]["highlight"] = {"type": spec.type, "value": spec.value}
-
-        fade_out_frames = prompt_fade_out_frames(
-            args.fade_out,
-            args.non_interactive,
-            fps=FPS,
-        )
 
         # 6. Output final (lyrics_payload.json)
         output_path = resolve_input_path(args.output)
