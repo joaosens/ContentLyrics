@@ -1,13 +1,8 @@
 import { Easing, interpolate } from 'remotion';
+import type { LyricSentence } from '../types/lyrics';
 
 /** Safe minimum background opacity so the background never goes 100% black. */
 export const MIN_SAFE_STROBE_OPACITY = 0.3;
-
-/** Decay window (in frames) for the organic Fast Attack / Slow Release strobe pulse. */
-export const STROBE_DECAY_FRAMES = 20;
-
-/** Subtle scale boost on peak frames for the background Heartbeat effect. */
-export const HEARTBEAT_MAX_SCALE = 1.05;
 
 function readEnvValue(key: string): string | undefined {
   if (typeof process === 'undefined' || !process.env) {
@@ -50,84 +45,51 @@ export function resolveStrobeSettings(
 }
 
 /**
- * Binary search for the latest energy peak at or before `frame`.
+ * Find the currently active sentence at `frame`, or `null` if none is active.
  */
-export function findLastPassedPeak(
+export function findActiveSentence(
   frame: number,
-  sortedPeaks: readonly number[],
-): number | null {
-  if (sortedPeaks.length === 0 || frame < sortedPeaks[0]) {
-    return null;
-  }
-
-  let low = 0;
-  let high = sortedPeaks.length - 1;
-  let result = -1;
-
-  while (low <= high) {
-    const mid = (low + high) >> 1;
-    if (sortedPeaks[mid] <= frame) {
-      result = mid;
-      low = mid + 1;
-    } else {
-      high = mid - 1;
-    }
-  }
-
-  return result >= 0 ? sortedPeaks[result] : null;
+  sentences: readonly LyricSentence[],
+): LyricSentence | null {
+  return (
+    sentences.find(
+      (sentence) => frame >= sentence.startFrame && frame <= sentence.endFrame,
+    ) ?? null
+  );
 }
 
 /**
- * Compute organic Fast Attack / Slow Release opacity and Heartbeat scale for the background only.
+ * Compute hard-cut alternating Flash / Blackout per pronounced word on strong sentences.
  */
-export function computeStrobePulse(
+export function computeWordStrobeEffect(
   frame: number,
-  sortedPeaks: readonly number[],
-  enabled: boolean,
-  rawIntensity: number,
-): { opacity: number; scale: number } {
-  if (!enabled || sortedPeaks.length === 0) {
-    return { opacity: 1, scale: 1 };
+  currentSentence: LyricSentence | null,
+  strobeIntensity: number,
+  enabled = true,
+): { opacity: number; filter: string } {
+  if (!enabled || !currentSentence || !currentSentence.is_strobe_active) {
+    return { opacity: 1, filter: 'brightness(1)' };
   }
 
-  const safeMinOpacity = Math.max(
+  const safeIntensity = Math.max(
     MIN_SAFE_STROBE_OPACITY,
-    Math.min(1, Number.isFinite(rawIntensity) ? rawIntensity : MIN_SAFE_STROBE_OPACITY),
+    Math.min(
+      1,
+      Number.isFinite(strobeIntensity)
+        ? strobeIntensity
+        : MIN_SAFE_STROBE_OPACITY,
+    ),
   );
 
-  const lastPeak = findLastPassedPeak(frame, sortedPeaks);
-  if (lastPeak === null) {
-    return { opacity: 1, scale: 1 };
+  const activeWordIndex = currentSentence.words.findIndex(
+    (w) => frame >= w.startFrame && frame <= w.endFrame,
+  );
+
+  if (activeWordIndex >= 0 && activeWordIndex % 2 === 1) {
+    return { opacity: safeIntensity, filter: 'brightness(0.5)' };
   }
 
-  const framesSincePeak = frame - lastPeak;
-  if (framesSincePeak > STROBE_DECAY_FRAMES) {
-    return { opacity: 1, scale: 1 };
-  }
-
-  const opacity = interpolate(
-    framesSincePeak,
-    [0, STROBE_DECAY_FRAMES],
-    [safeMinOpacity, 1],
-    {
-      easing: Easing.out(Easing.exp),
-      extrapolateLeft: 'clamp',
-      extrapolateRight: 'clamp',
-    },
-  );
-
-  const scale = interpolate(
-    framesSincePeak,
-    [0, STROBE_DECAY_FRAMES],
-    [HEARTBEAT_MAX_SCALE, 1],
-    {
-      easing: Easing.out(Easing.exp),
-      extrapolateLeft: 'clamp',
-      extrapolateRight: 'clamp',
-    },
-  );
-
-  return { opacity, scale };
+  return { opacity: 1, filter: 'brightness(1.5)' };
 }
 
 /**

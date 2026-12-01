@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React from 'react';
 import {
   AbsoluteFill,
   Audio,
@@ -12,7 +12,8 @@ import { KineticLyrics } from './KineticLyrics';
 import type { MeowvibesiaProps } from '../../types/lyrics';
 import {
   computeGlobalFadeOut,
-  computeStrobePulse,
+  computeWordStrobeEffect,
+  findActiveSentence,
   resolveStrobeSettings,
 } from '../../utils/rhythmEffects';
 
@@ -25,27 +26,22 @@ export const CaptionsDynamicsComposition: React.FC<MeowvibesiaProps> = ({
   sentences,
   enable_strobe = true,
   strobe_intensity = 0.3,
-  energy_peaks = [],
   fade_out_frames = 0,
 }) => {
   const frame = useCurrentFrame();
   const { durationInFrames } = useVideoConfig();
   const effectiveTotalFrames = Math.max(1, total_frames || durationInFrames);
 
-  const sortedPeaks = useMemo(
-    () => [...energy_peaks].sort((a, b) => a - b),
-    [energy_peaks],
-  );
-
   const { enabled: strobeEnabled, minOpacity: safeStrobeIntensity } =
     resolveStrobeSettings(enable_strobe, strobe_intensity);
 
-  const { opacity: bgStrobeOpacity, scale: bgHeartbeatScale } =
-    computeStrobePulse(
+  const currentSentence = findActiveSentence(frame, sentences);
+  const { opacity: bgStrobeOpacity, filter: bgStrobeFilter } =
+    computeWordStrobeEffect(
       frame,
-      sortedPeaks,
-      strobeEnabled,
+      currentSentence,
       safeStrobeIntensity,
+      strobeEnabled,
     );
 
   const globalFadeOut = computeGlobalFadeOut(
@@ -69,9 +65,8 @@ export const CaptionsDynamicsComposition: React.FC<MeowvibesiaProps> = ({
               width: '100%',
               height: '100%',
               opacity: bgStrobeOpacity,
-              transform: `scale(${bgHeartbeatScale.toFixed(4)})`,
-              transformOrigin: 'center center',
-              willChange: 'opacity, transform',
+              filter: bgStrobeFilter,
+              willChange: 'opacity, filter',
             }}
           >
             <BackgroundLoop bgVideoFile={bg_video_file} muted={is_muted} />

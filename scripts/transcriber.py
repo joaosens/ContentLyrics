@@ -391,6 +391,38 @@ def detect_energy_peaks(
     return frames
 
 
+def tag_strobe_sentences(
+    sentences: list[dict[str, Any]],
+    energy_peaks: list[int],
+    total_frames: int,
+    enable_strobe: bool = True,
+    fps: int = FPS,
+    guard_seconds: float = 5.0,
+) -> int:
+    """Tag strong sentences in the safe middle zone that intersect librosa peaks."""
+    guard_frames = int(round(guard_seconds * fps))
+    safe_start = guard_frames
+    safe_end = total_frames - guard_frames
+
+    active_count = 0
+    for sentence in sentences:
+        in_safe_zone = (
+            enable_strobe
+            and safe_start < safe_end
+            and sentence["startFrame"] >= safe_start
+            and sentence["endFrame"] <= safe_end
+        )
+        has_peak = in_safe_zone and any(
+            sentence["startFrame"] <= peak <= sentence["endFrame"]
+            for peak in energy_peaks
+        )
+        sentence["is_strobe_active"] = bool(has_peak)
+        if has_peak:
+            active_count += 1
+
+    return active_count
+
+
 def prompt_fade_out_frames(
     cli_fade_out: float | None,
     non_interactive: bool,
@@ -646,6 +678,7 @@ def align_and_build_sentences(
                 "box_y": box_y,
                 "box_w": box_w,
                 "box_h": box_h,
+                "is_strobe_active": False,
                 "words": sentence_words,
             }
         )
@@ -850,8 +883,16 @@ def main() -> None:
             fps=FPS,
             total_frames=total_frames,
         )
+        strobe_sentence_count = tag_strobe_sentences(
+            sentences=sentences,
+            energy_peaks=energy_peaks,
+            total_frames=total_frames,
+            enable_strobe=enable_strobe,
+            fps=FPS,
+        )
         console.print(
-            f"[green]Picos detectados:[/green] {len(energy_peaks)} batida(s) "
+            f"[green]Picos detectados:[/green] {len(energy_peaks)} batida(s) | "
+            f"[green]Sentenças com Flash Warning:[/green] {strobe_sentence_count}/{len(sentences)} "
             f"(ENABLE_STROBE={enable_strobe}, STROBE_INTENSITY={strobe_intensity})."
         )
 
@@ -888,7 +929,6 @@ def main() -> None:
             "intro_outro_focus": layout_config.intro_outro_focus.to_list(),
             "enable_strobe": enable_strobe,
             "strobe_intensity": strobe_intensity,
-            "energy_peaks": energy_peaks,
             "fade_out_frames": fade_out_frames,
             "sentences": sentences,
         }
@@ -904,7 +944,7 @@ def main() -> None:
                 f"BG Video: [cyan]{public_bg_video_file}[/cyan] | BG Muted: [cyan]{is_muted}[/cyan]\n"
                 f"Frases: [cyan]{len(sentences)}[/cyan] | Palavras: [cyan]{len(all_words)}[/cyan] | "
                 f"Duração: [cyan]{total_frames} frames ({total_duration_ms} ms)[/cyan]\n"
-                f"Strobe: [cyan]{enable_strobe}[/cyan] | Picos: [cyan]{len(energy_peaks)}[/cyan] | "
+                f"Strobe: [cyan]{enable_strobe}[/cyan] | Frases Flash: [cyan]{strobe_sentence_count}[/cyan] | "
                 f"Fade Out: [cyan]{fade_out_frames} frames[/cyan]",
                 border_style="green",
             )
