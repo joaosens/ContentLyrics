@@ -1,11 +1,9 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { Easing, interpolate, useCurrentFrame } from 'remotion';
 import { LyricVfx } from '../../components/vfx/LyricVfx';
 import { getTypographyConfig } from '../../config/typography';
-import {
-  getSentenceBoxSize,
-  type LyricSentence,
-} from '../../types/lyrics';
+import { type LyricSentence } from '../../types/lyrics';
+import { groupCollidingSentences } from '../../utils/sentenceStacking';
 import { WORLD_HEIGHT, WORLD_WIDTH } from './constants';
 
 interface StaticLyricsProps {
@@ -41,6 +39,14 @@ export const StaticLyrics: React.FC<StaticLyricsProps> = ({ sentences }) => {
   const frame = useCurrentFrame();
   const typography = getTypographyConfig();
 
+  const stackedSentences = useMemo(
+    () =>
+      groupCollidingSentences(sentences, WORLD_WIDTH, WORLD_HEIGHT).flatMap(
+        (group) => group.sentences,
+      ),
+    [sentences],
+  );
+
   return (
     <div
       style={{
@@ -52,60 +58,59 @@ export const StaticLyrics: React.FC<StaticLyricsProps> = ({ sentences }) => {
         pointerEvents: 'none',
       }}
     >
-      {sentences.map((sentence, sIdx) => {
-        const enterStart = sentence.startFrame - FADE_IN_FRAMES;
-        const safeEnd = Math.max(sentence.startFrame + 1, sentence.endFrame);
-        const exitEnd = safeEnd + FADE_OUT_FRAMES;
+      {stackedSentences.map(
+        ({ sentence, originalIndex, stackedBoxX, stackedBoxY, boxW, boxH }) => {
+          const enterStart = sentence.startFrame - FADE_IN_FRAMES;
+          const safeEnd = Math.max(sentence.startFrame + 1, sentence.endFrame);
+          const exitEnd = safeEnd + FADE_OUT_FRAMES;
 
-        if (frame < enterStart || frame > exitEnd) {
-          return null;
-        }
+          if (frame < enterStart || frame > exitEnd) {
+            return null;
+          }
 
-        const { width: boxW, height: boxH } = getSentenceBoxSize(sentence);
+          const boxOpacity = interpolate(
+            frame,
+            [enterStart, sentence.startFrame, safeEnd, exitEnd],
+            [0, 1, 1, 0],
+            {
+              extrapolateLeft: 'clamp',
+              extrapolateRight: 'clamp',
+              easing: Easing.inOut(Easing.ease),
+            },
+          );
 
-        const boxOpacity = interpolate(
-          frame,
-          [enterStart, sentence.startFrame, safeEnd, exitEnd],
-          [0, 1, 1, 0],
-          {
-            extrapolateLeft: 'clamp',
-            extrapolateRight: 'clamp',
-            easing: Easing.inOut(Easing.ease),
-          },
-        );
+          const baseFontSize =
+            boxW <= 200
+              ? typography.fontSizeSmall
+              : boxW <= 380
+                ? typography.fontSizeMedium
+                : typography.fontSizeLarge;
+          const boxPadding =
+            boxW <= 200 ? '6px 10px' : boxW <= 380 ? '8px 14px' : '12px 20px';
+          const wordGap =
+            boxW <= 200 ? '3px 6px' : boxW <= 380 ? '4px 8px' : '6px 10px';
 
-        const baseFontSize =
-          boxW <= 200
-            ? typography.fontSizeSmall
-            : boxW <= 380
-              ? typography.fontSizeMedium
-              : typography.fontSizeLarge;
-        const boxPadding =
-          boxW <= 200 ? '6px 10px' : boxW <= 380 ? '8px 14px' : '12px 20px';
-        const wordGap =
-          boxW <= 200 ? '3px 6px' : boxW <= 380 ? '4px 8px' : '6px 10px';
-
-        return (
-          <div
-            key={`${sentence.sentence_index ?? sIdx}-${sentence.startFrame}`}
-            style={{
-              position: 'absolute',
-              left: sentence.box_x,
-              top: sentence.box_y,
-              width: boxW,
-              height: boxH,
-              display: 'flex',
-              flexWrap: 'wrap',
-              alignItems: 'center',
-              alignContent: 'center',
-              justifyContent: 'center',
-              gap: wordGap,
-              padding: boxPadding,
-              boxSizing: 'border-box',
-              textAlign: 'center',
-              opacity: boxOpacity,
-            }}
-          >
+          return (
+            <div
+              key={`${sentence.sentence_index ?? originalIndex}-${sentence.startFrame}`}
+              style={{
+                position: 'absolute',
+                left: stackedBoxX,
+                top: stackedBoxY,
+                width: boxW,
+                height: boxH,
+                display: 'flex',
+                flexWrap: 'wrap',
+                alignItems: 'center',
+                alignContent: 'center',
+                justifyContent: 'center',
+                gap: wordGap,
+                padding: boxPadding,
+                boxSizing: 'border-box',
+                textAlign: 'center',
+                opacity: boxOpacity,
+              }}
+            >
             {sentence.words.map((item, wIdx) => {
               const wordEnterStart = item.startFrame - 5;
               const wordSafeEnd = Math.max(item.startFrame + 1, item.endFrame);

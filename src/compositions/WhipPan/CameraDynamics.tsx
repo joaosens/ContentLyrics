@@ -5,10 +5,11 @@ import {
   useCurrentFrame,
   useVideoConfig,
 } from 'remotion';
+import { type LyricSentence } from '../../types/lyrics';
 import {
-  getSentenceBoxSize,
-  type LyricSentence,
-} from '../../types/lyrics';
+  groupCollidingSentences,
+  type SentenceGroup,
+} from '../../utils/sentenceStacking';
 import {
   BACKGROUND_PARALLAX_FACTOR,
   BREATHING_SCALE_AMPLITUDE,
@@ -42,20 +43,22 @@ interface CameraPose {
   transitionStartFrame: number;
 }
 
-function getSentenceCenter(sentence: LyricSentence): { x: number; y: number } {
-  const { width, height } = getSentenceBoxSize(sentence);
+function getGroupCenter(group: SentenceGroup): { x: number; y: number } {
   return {
-    x: sentence.box_x + width / 2,
-    y: sentence.box_y + height / 2,
+    x: group.centerX,
+    y: group.centerY,
   };
 }
 
-function computeSentenceScale(
-  sentence: LyricSentence,
+function computeGroupScale(
+  group: SentenceGroup,
   viewportWidth: number,
+  viewportHeight: number,
 ): number {
-  const { width: boxW } = getSentenceBoxSize(sentence);
-  const calculatedScale = viewportWidth / (boxW + SCALE_BOX_PADDING);
+  const scaleByWidth = viewportWidth / (group.box_w + SCALE_BOX_PADDING);
+  const scaleByHeight =
+    viewportHeight / (group.box_h + SCALE_BOX_PADDING * 2);
+  const calculatedScale = Math.min(scaleByWidth, scaleByHeight);
   return Math.max(MIN_CAMERA_SCALE, Math.min(calculatedScale, MAX_CAMERA_SCALE));
 }
 
@@ -86,20 +89,20 @@ function clampCameraFocus(
   };
 }
 
-function resolveActiveSentenceIndex(
-  sentences: LyricSentence[],
+function resolveActiveGroupIndex(
+  groups: SentenceGroup[],
   frame: number,
 ): number {
-  for (let i = 0; i < sentences.length; i += 1) {
-    const s = sentences[i];
-    if (frame >= s.startFrame && frame <= s.endFrame) {
+  for (let i = 0; i < groups.length; i += 1) {
+    const g = groups[i];
+    if (frame >= g.startFrame && frame <= g.endFrame) {
       return i;
     }
   }
 
   let latestStarted = 0;
-  for (let i = 0; i < sentences.length; i += 1) {
-    if (sentences[i].startFrame <= frame) {
+  for (let i = 0; i < groups.length; i += 1) {
+    if (groups[i].startFrame <= frame) {
       latestStarted = i;
     } else {
       break;
@@ -108,27 +111,27 @@ function resolveActiveSentenceIndex(
   return latestStarted;
 }
 
-function resolvePhaseAndSentence(
+function resolvePhaseAndGroup(
   frame: number,
-  sentences: LyricSentence[],
+  groups: SentenceGroup[],
   outroStart: number,
-): { phase: CameraPhase; activeSentenceIdx: number } {
-  if (sentences.length === 0 || frame < ESTABLISHING_FRAMES) {
-    return { phase: 'intro', activeSentenceIdx: -1 };
+): { phase: CameraPhase; activeGroupIdx: number } {
+  if (groups.length === 0 || frame < ESTABLISHING_FRAMES) {
+    return { phase: 'intro', activeGroupIdx: -1 };
   }
   if (frame >= outroStart) {
-    return { phase: 'outro', activeSentenceIdx: -1 };
+    return { phase: 'outro', activeGroupIdx: -1 };
   }
   return {
     phase: 'sentence',
-    activeSentenceIdx: resolveActiveSentenceIndex(sentences, frame),
+    activeGroupIdx: resolveActiveGroupIndex(groups, frame),
   };
 }
 
 function buildPoseForState(
   phase: CameraPhase,
-  activeSentenceIdx: number,
-  sentences: LyricSentence[],
+  activeGroupIdx: number,
+  groups: SentenceGroup[],
   heroCenter: { x: number; y: number },
   viewportWidth: number,
   viewportHeight: number,
@@ -142,7 +145,7 @@ function buildPoseForState(
     viewportHeight,
   );
 
-  if (phase === 'intro' || sentences.length === 0) {
+  if (phase === 'intro' || groups.length === 0) {
     return {
       targetX: clampedHero.x,
       targetY: clampedHero.y,
@@ -155,13 +158,17 @@ function buildPoseForState(
   }
 
   if (phase === 'outro') {
-    const lastIdx = resolveActiveSentenceIndex(
-      sentences,
+    const lastIdx = resolveActiveGroupIndex(
+      groups,
       Math.max(ESTABLISHING_FRAMES, outroStart - 1),
     );
-    const lastSentence = sentences[lastIdx];
-    const lastScale = computeSentenceScale(lastSentence, viewportWidth);
-    const lastRawCenter = getSentenceCenter(lastSentence);
+    const lastGroup = groups[lastIdx];
+    const lastScale = computeGroupScale(
+      lastGroup,
+      viewportWidth,
+      viewportHeight,
+    );
+    const lastRawCenter = getGroupCenter(lastGroup);
     const lastClamped = clampCameraFocus(
       lastRawCenter.x,
       lastRawCenter.y,
@@ -181,9 +188,13 @@ function buildPoseForState(
     };
   }
 
-  const currentSentence = sentences[activeSentenceIdx];
-  const targetScale = computeSentenceScale(currentSentence, viewportWidth);
-  const currentRawCenter = getSentenceCenter(currentSentence);
+  const currentGroup = groups[activeGroupIdx];
+  const targetScale = computeGroupScale(
+    currentGroup,
+    viewportWidth,
+    viewportHeight,
+  );
+  const currentRawCenter = getGroupCenter(currentGroup);
   const clampedCurrent = clampCameraFocus(
     currentRawCenter.x,
     currentRawCenter.y,
@@ -192,11 +203,8 @@ function buildPoseForState(
     viewportHeight,
   );
 
-  const firstPostIntroIdx = resolveActiveSentenceIndex(
-    sentences,
-    ESTABLISHING_FRAMES,
-  );
-  const isInitialWhipIn = activeSentenceIdx <= firstPostIntroIdx;
+  const firstPostIntroIdx = resolveActiveGroupIndex(groups, ESTABLISHING_FRAMES);
+  const isInitialWhipIn = activeGroupIdx <= firstPostIntroIdx;
 
   if (isInitialWhipIn) {
     return {
@@ -210,9 +218,13 @@ function buildPoseForState(
     };
   }
 
-  const prevSentence = sentences[activeSentenceIdx - 1];
-  const prevScale = computeSentenceScale(prevSentence, viewportWidth);
-  const prevRawCenter = getSentenceCenter(prevSentence);
+  const prevGroup = groups[activeGroupIdx - 1];
+  const prevScale = computeGroupScale(
+    prevGroup,
+    viewportWidth,
+    viewportHeight,
+  );
+  const prevRawCenter = getGroupCenter(prevGroup);
   const clampedPrev = clampCameraFocus(
     prevRawCenter.x,
     prevRawCenter.y,
@@ -228,7 +240,7 @@ function buildPoseForState(
     fromX: clampedPrev.x,
     fromY: clampedPrev.y,
     fromScale: prevScale,
-    transitionStartFrame: currentSentence.startFrame,
+    transitionStartFrame: currentGroup.startFrame,
   };
 }
 
@@ -295,19 +307,24 @@ export const CameraDynamics: React.FC<CameraDynamicsProps> = ({
     totalFrames - ESTABLISHING_FRAMES,
   );
 
-  const { phase, activeSentenceIdx } = resolvePhaseAndSentence(
+  const groups = useMemo(
+    () => groupCollidingSentences(sentences, WORLD_WIDTH, WORLD_HEIGHT),
+    [sentences],
+  );
+
+  const { phase, activeGroupIdx } = resolvePhaseAndGroup(
     frame,
-    sentences,
+    groups,
     outroStart,
   );
 
-  // Memoize clamped targets strictly by phase / active sentence (zero word-level shake)
+  // Memoize clamped targets strictly by phase / SentenceGroup (WhipPan Lock across collided sentences)
   const pose = useMemo(
     () =>
       buildPoseForState(
         phase,
-        activeSentenceIdx,
-        sentences,
+        activeGroupIdx,
+        groups,
         heroCenter,
         width,
         height,
@@ -315,8 +332,8 @@ export const CameraDynamics: React.FC<CameraDynamicsProps> = ({
       ),
     [
       phase,
-      activeSentenceIdx,
-      sentences,
+      activeGroupIdx,
+      groups,
       heroCenter,
       width,
       height,
@@ -342,11 +359,11 @@ export const CameraDynamics: React.FC<CameraDynamicsProps> = ({
 
   if (lastFrameRef.current !== frame - 1) {
     const prevFrame = Math.max(0, frame - 1);
-    const prevState = resolvePhaseAndSentence(prevFrame, sentences, outroStart);
+    const prevState = resolvePhaseAndGroup(prevFrame, groups, outroStart);
     const prevPose = buildPoseForState(
       prevState.phase,
-      prevState.activeSentenceIdx,
-      sentences,
+      prevState.activeGroupIdx,
+      groups,
       heroCenter,
       width,
       height,

@@ -9,7 +9,7 @@ import re
 import shutil
 import subprocess
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -32,6 +32,8 @@ INTRO_OUTRO_GUARD_SECONDS = 5.0
 INTRO_OUTRO_FOCUS_MARGIN_PX = 80
 LYRIC_FADE_IN_BUFFER_FRAMES = 8
 LYRIC_FADE_OUT_BUFFER_FRAMES = 14
+TIME_COLLISION_MARGIN_FRAMES = 5
+STACK_GAP_PX = 24
 BOX_PROFILES: dict[str, tuple[int, int]] = {
     "SMALL": (150, 75),
     "MEDIUM": (300, 150),
@@ -646,6 +648,32 @@ def reconcile_words_to_lines(
     return grouped
 
 
+def group_colliding_sentences(
+    pending_sentences: list[dict[str, Any]],
+    margin_frames: int = TIME_COLLISION_MARGIN_FRAMES,
+) -> list[list[dict[str, Any]]]:
+    """Group temporally overlapping sentences within `margin_frames` into SentenceGroups."""
+    if not pending_sentences:
+        return []
+
+    ordered = sorted(
+        pending_sentences,
+        key=lambda item: (item["startFrame"], item["sentence_index"]),
+    )
+    groups: list[list[dict[str, Any]]] = []
+    group_end = -1
+
+    for item in ordered:
+        if groups and item["startFrame"] < group_end + margin_frames:
+            groups[-1].append(item)
+            group_end = max(group_end, item["endFrame"])
+        else:
+            groups.append([item])
+            group_end = item["endFrame"]
+
+    return groups
+
+
 def align_and_build_sentences(
     audio_path: Path,
     lines: list[str],
@@ -727,41 +755,84 @@ def align_and_build_sentences(
     total_duration_ms = round(audio_duration * 1000)
     total_frames = max(math.ceil(audio_duration * FPS), max_end_frame)
 
-    # Pass 2: compute spatial coordinates with dynamic Intro/Outro focus exclusion
+    # Pass 2: group colliding sentences and compute stacked Y-axis coordinates
     sentences: list[dict[str, Any]] = []
     prev_center: tuple[float, float] | None = None
 
-    for item in pending_sentences:
+    for group in group_colliding_sentences(pending_sentences):
+        group_start = min(item["startFrame"] for item in group)
+        group_end = max(item["endFrame"] for item in group)
         is_protected_window = is_sentence_in_intro_or_outro(
-            start_frame=item["startFrame"],
-            end_frame=item["endFrame"],
+            start_frame=group_start,
+            end_frame=group_end,
             total_frames=int(total_frames),
             fps=FPS,
             guard_seconds=intro_outro_guard_seconds,
             fade_out_frames=fade_out_frames,
         )
-        box_x, box_y, box_w, box_h = find_free_box_position(
-            config,
-            rng,
-            prev_center,
-            avoid_zone=config.intro_outro_focus if is_protected_window else None,
-        )
-        prev_center = (box_x + box_w / 2.0, box_y + box_h / 2.0)
+        avoid_zone = config.intro_outro_focus if is_protected_window else None
 
-        sentences.append(
-            {
-                "sentence_index": item["sentence_index"],
-                "text": item["text"],
-                "startFrame": item["startFrame"],
-                "endFrame": item["endFrame"],
-                "box_x": box_x,
-                "box_y": box_y,
-                "box_w": box_w,
-                "box_h": box_h,
-                "words": item["words"],
-            }
-        )
+        if len(group) == 1:
+            item = group[0]
+            box_x, box_y, box_w, box_h = find_free_box_position(
+                config,
+                rng,
+                prev_center,
+                avoid_zone=avoid_zone,
+            )
+            prev_center = (box_x + box_w / 2.0, box_y + box_h / 2.0)
+            sentences.append(
+                {
+                    "sentence_index": item["sentence_index"],
+                    "text": item["text"],
+                    "startFrame": item["startFrame"],
+                    "endFrame": item["endFrame"],
+                    "box_x": box_x,
+                    "box_y": box_y,
+                    "box_w": box_w,
+                    "box_h": box_h,
+                    "words": item["words"],
+                }
+            )
+        else:
+            stack_count = len(group)
+            total_gap = STACK_GAP_PX * (stack_count - 1)
+            stacked_profiles = tuple(
+                BoxProfile(
+                    name=profile.name,
+                    width=profile.width,
+                    height=profile.height * stack_count + total_gap,
+                    weight=profile.weight,
+                    min_distance=profile.min_distance,
+                )
+                for profile in config.box_profiles
+            )
+            stacked_config = replace(config, box_profiles=stacked_profiles)
+            group_x, group_y, group_w, group_total_h = find_free_box_position(
+                stacked_config,
+                rng,
+                prev_center,
+                avoid_zone=avoid_zone,
+            )
+            item_h = (group_total_h - total_gap) // stack_count
+            prev_center = (group_x + group_w / 2.0, group_y + group_total_h / 2.0)
 
+            for offset_idx, item in enumerate(group):
+                sentences.append(
+                    {
+                        "sentence_index": item["sentence_index"],
+                        "text": item["text"],
+                        "startFrame": item["startFrame"],
+                        "endFrame": item["endFrame"],
+                        "box_x": group_x,
+                        "box_y": group_y + offset_idx * (item_h + STACK_GAP_PX),
+                        "box_w": group_w,
+                        "box_h": item_h,
+                        "words": item["words"],
+                    }
+                )
+
+    sentences.sort(key=lambda s: s["sentence_index"])
     return sentences, int(total_duration_ms), int(total_frames)
 
 
