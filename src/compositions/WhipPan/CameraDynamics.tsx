@@ -10,6 +10,7 @@ import {
   type LyricSentence,
 } from '../../types/lyrics';
 import {
+  BACKGROUND_PARALLAX_FACTOR,
   BREATHING_SCALE_AMPLITUDE,
   ESTABLISHING_FRAMES,
   INTRO_OUTRO_SCALE,
@@ -25,6 +26,7 @@ interface CameraDynamicsProps {
   sentences: LyricSentence[];
   introOutroFocus: number[];
   totalFrames: number;
+  background: React.ReactNode;
   children: React.ReactNode;
 }
 
@@ -276,6 +278,7 @@ export const CameraDynamics: React.FC<CameraDynamicsProps> = ({
   sentences,
   introOutroFocus,
   totalFrames,
+  background,
   children,
 }) => {
   const frame = useCurrentFrame();
@@ -385,6 +388,20 @@ export const CameraDynamics: React.FC<CameraDynamicsProps> = ({
   const finalX = Math.min(0, Math.max(minTranslateX, rawFinalX));
   const finalY = Math.min(0, Math.max(minTranslateY, rawFinalY));
 
+  // 3D Parallax layer decoupling: background moves slower than foreground lyrics
+  const bgFinalX = Math.min(
+    0,
+    Math.max(minTranslateX, finalX * BACKGROUND_PARALLAX_FACTOR),
+  );
+  const bgFinalY = Math.min(
+    0,
+    Math.max(minTranslateY, finalY * BACKGROUND_PARALLAX_FACTOR),
+  );
+  const bgMotionBlur = Math.min(
+    velocity * BACKGROUND_PARALLAX_FACTOR * 0.15,
+    20,
+  );
+
   return (
     <AbsoluteFill style={{ overflow: 'hidden', backgroundColor: '#05040a' }}>
       <div
@@ -394,6 +411,27 @@ export const CameraDynamics: React.FC<CameraDynamicsProps> = ({
           top: 0,
           width: WORLD_WIDTH,
           height: WORLD_HEIGHT,
+          zIndex: 1,
+          transformOrigin: '0 0',
+          transform: `translate3d(${bgFinalX.toFixed(2)}px, ${bgFinalY.toFixed(2)}px, 0) scale(${finalScale.toFixed(4)})`,
+          filter:
+            bgMotionBlur > 0.15
+              ? `blur(${bgMotionBlur.toFixed(2)}px)`
+              : undefined,
+          willChange: 'transform, filter',
+        }}
+      >
+        {background}
+      </div>
+      <div
+        style={{
+          position: 'absolute',
+          left: 0,
+          top: 0,
+          width: WORLD_WIDTH,
+          height: WORLD_HEIGHT,
+          zIndex: 10,
+          pointerEvents: 'none',
           transformOrigin: '0 0',
           transform: `translate3d(${finalX.toFixed(2)}px, ${finalY.toFixed(2)}px, 0) scale(${finalScale.toFixed(4)})`,
           filter:

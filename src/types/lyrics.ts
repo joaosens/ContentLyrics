@@ -35,7 +35,6 @@ export const LyricSentenceSchema = z.object({
   box_h: z.number().positive().optional(),
   box_width: z.number().positive().optional(),
   box_height: z.number().positive().optional(),
-  is_strobe_active: z.boolean().default(false),
   words: z.array(LyricWordSchema).min(1),
 });
 
@@ -47,8 +46,6 @@ export const MeowvibesiaPropsSchema = z.object({
   total_frames: z.number().int().positive(),
   intro_outro_focus: z.array(z.number()).length(4),
   sentences: z.array(LyricSentenceSchema).min(1),
-  enable_strobe: z.boolean().default(true),
-  strobe_intensity: z.number().min(0).max(1).default(0.3),
   fade_out_frames: z.number().int().nonnegative().default(0),
 });
 

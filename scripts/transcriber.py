@@ -14,7 +14,6 @@ from pathlib import Path
 from typing import Any
 
 import imageio_ffmpeg
-import librosa
 import numpy as np
 import stable_whisper
 from dotenv import load_dotenv
@@ -129,29 +128,6 @@ def parse_box_size(raw: str, label: str) -> tuple[int, int]:
     if w <= 0 or h <= 0:
         raise ValueError(f"{label} precisa de dimensões > 0: '{raw}'")
     return w, h
-
-
-def _parse_env_bool(name: str, default: bool) -> bool:
-    raw = os.getenv(name)
-    if raw is None:
-        return default
-    cleaned = raw.split("#", 1)[0].strip().strip('"').strip("'").lower()
-    if not cleaned:
-        return default
-    return cleaned not in {"false", "0", "no", "n", "off"}
-
-
-def _parse_env_float(name: str, default: float) -> float:
-    raw = os.getenv(name)
-    if raw is None:
-        return default
-    cleaned = raw.split("#", 1)[0].strip().strip('"').strip("'")
-    if not cleaned:
-        return default
-    try:
-        return float(cleaned)
-    except ValueError:
-        return default
 
 
 def load_layout_config() -> LayoutConfig:
@@ -349,78 +325,6 @@ def load_audio_mono_16k(audio_path: Path) -> tuple[np.ndarray, float]:
 
     duration_sec = float(samples.size) / 16000.0
     return samples, duration_sec
-
-
-def detect_energy_peaks(
-    audio_path: Path,
-    peak_sensitivity: float = 1.5,
-    fps: int = FPS,
-    total_frames: int | None = None,
-) -> list[int]:
-    """Detect beat/energy onset peaks with librosa and return sorted frame indices."""
-    try:
-        y, sr = librosa.load(str(audio_path), sr=22050, mono=True)
-        if y.size == 0 or float(np.max(np.abs(y))) < 1e-6:
-            raise ValueError("Áudio vazio ao carregar com librosa.")
-    except Exception:
-        y, _ = load_audio_mono_16k(audio_path)
-        sr = 16000
-
-    clamped_sensitivity = max(0.1, float(peak_sensitivity))
-    delta = max(0.02, 0.15 / clamped_sensitivity)
-    hop_length = 512
-    min_wait_hops = max(1, int(round(0.35 * sr / hop_length)))
-
-    onset_env = librosa.onset.onset_strength(y=y, sr=sr, hop_length=hop_length)
-    onset_times = librosa.onset.onset_detect(
-        y=y,
-        sr=sr,
-        onset_envelope=onset_env,
-        hop_length=hop_length,
-        units="time",
-        delta=delta,
-        wait=min_wait_hops,
-        backtrack=False,
-    )
-
-    frames = sorted(
-        {int(round(float(t) * fps)) for t in onset_times if float(t) >= 0.0}
-    )
-    if total_frames is not None:
-        frames = [frame for frame in frames if 0 <= frame < total_frames]
-    return frames
-
-
-def tag_strobe_sentences(
-    sentences: list[dict[str, Any]],
-    energy_peaks: list[int],
-    total_frames: int,
-    enable_strobe: bool = True,
-    fps: int = FPS,
-    guard_seconds: float = 5.0,
-) -> int:
-    """Tag strong sentences in the safe middle zone that intersect librosa peaks."""
-    guard_frames = int(round(guard_seconds * fps))
-    safe_start = guard_frames
-    safe_end = total_frames - guard_frames
-
-    active_count = 0
-    for sentence in sentences:
-        in_safe_zone = (
-            enable_strobe
-            and safe_start < safe_end
-            and sentence["startFrame"] >= safe_start
-            and sentence["endFrame"] <= safe_end
-        )
-        has_peak = in_safe_zone and any(
-            sentence["startFrame"] <= peak <= sentence["endFrame"]
-            for peak in energy_peaks
-        )
-        sentence["is_strobe_active"] = bool(has_peak)
-        if has_peak:
-            active_count += 1
-
-    return active_count
 
 
 def prompt_fade_out_frames(
@@ -678,7 +582,6 @@ def align_and_build_sentences(
                 "box_y": box_y,
                 "box_w": box_w,
                 "box_h": box_h,
-                "is_strobe_active": False,
                 "words": sentence_words,
             }
         )
@@ -795,9 +698,6 @@ def main() -> None:
 
     whisper_model = args.model or os.getenv("WHISPER_MODEL", "base")
     language = args.language or os.getenv("ALIGN_LANGUAGE", "en")
-    enable_strobe = _parse_env_bool("ENABLE_STROBE", True)
-    strobe_intensity = max(0.0, min(1.0, _parse_env_float("STROBE_INTENSITY", 0.1)))
-    peak_sensitivity = max(0.1, _parse_env_float("PEAK_SENSITIVITY", 1.5))
     default_audio = os.getenv("DEFAULT_AUDIO_PATH", "assets/audio.mp3")
     default_lyrics = os.getenv("DEFAULT_LYRICS_PATH", "assets/lyrics.txt")
     env_bg_video = os.getenv("DEFAULT_BG_VIDEO", "bg.mp4")
@@ -873,29 +773,6 @@ def main() -> None:
             rng=rng,
         )
 
-        console.print(
-            f"[cyan]Analisando picos de energia com Librosa "
-            f"(PEAK_SENSITIVITY={peak_sensitivity}, {FPS} FPS)...[/cyan]"
-        )
-        energy_peaks = detect_energy_peaks(
-            audio_path=audio_path,
-            peak_sensitivity=peak_sensitivity,
-            fps=FPS,
-            total_frames=total_frames,
-        )
-        strobe_sentence_count = tag_strobe_sentences(
-            sentences=sentences,
-            energy_peaks=energy_peaks,
-            total_frames=total_frames,
-            enable_strobe=enable_strobe,
-            fps=FPS,
-        )
-        console.print(
-            f"[green]Picos detectados:[/green] {len(energy_peaks)} batida(s) | "
-            f"[green]Sentenças com Flash Warning:[/green] {strobe_sentence_count}/{len(sentences)} "
-            f"(ENABLE_STROBE={enable_strobe}, STROBE_INTENSITY={strobe_intensity})."
-        )
-
         # 5. Exibição e injeção de highlights
         write_index_lyrics_md(sentences, public_audio_file)
         print_indexed_words(sentences)
@@ -927,8 +804,6 @@ def main() -> None:
             "total_duration_ms": total_duration_ms,
             "total_frames": total_frames,
             "intro_outro_focus": layout_config.intro_outro_focus.to_list(),
-            "enable_strobe": enable_strobe,
-            "strobe_intensity": strobe_intensity,
             "fade_out_frames": fade_out_frames,
             "sentences": sentences,
         }
@@ -943,8 +818,7 @@ def main() -> None:
                 f"Arquivo: [white]{output_path.relative_to(ROOT_DIR)}[/white]\n"
                 f"BG Video: [cyan]{public_bg_video_file}[/cyan] | BG Muted: [cyan]{is_muted}[/cyan]\n"
                 f"Frases: [cyan]{len(sentences)}[/cyan] | Palavras: [cyan]{len(all_words)}[/cyan] | "
-                f"Duração: [cyan]{total_frames} frames ({total_duration_ms} ms)[/cyan]\n"
-                f"Strobe: [cyan]{enable_strobe}[/cyan] | Frases Flash: [cyan]{strobe_sentence_count}[/cyan] | "
+                f"Duração: [cyan]{total_frames} frames ({total_duration_ms} ms)[/cyan] | "
                 f"Fade Out: [cyan]{fade_out_frames} frames[/cyan]",
                 border_style="green",
             )

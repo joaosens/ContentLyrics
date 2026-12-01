@@ -10,12 +10,7 @@ import { BackgroundLoop } from '../../components/BackgroundLoop';
 import { DynamicCamera } from './DynamicCamera';
 import { KineticLyrics } from './KineticLyrics';
 import type { MeowvibesiaProps } from '../../types/lyrics';
-import {
-  computeGlobalFadeOut,
-  computeWordStrobeEffect,
-  findActiveSentence,
-  resolveStrobeSettings,
-} from '../../utils/rhythmEffects';
+import { computeGlobalFadeOut } from '../../utils/rhythmEffects';
 
 export const CaptionsDynamicsComposition: React.FC<MeowvibesiaProps> = ({
   audio_file,
@@ -24,25 +19,11 @@ export const CaptionsDynamicsComposition: React.FC<MeowvibesiaProps> = ({
   total_frames,
   intro_outro_focus,
   sentences,
-  enable_strobe = true,
-  strobe_intensity = 0.3,
   fade_out_frames = 0,
 }) => {
   const frame = useCurrentFrame();
   const { durationInFrames } = useVideoConfig();
   const effectiveTotalFrames = Math.max(1, total_frames || durationInFrames);
-
-  const { enabled: strobeEnabled, minOpacity: safeStrobeIntensity } =
-    resolveStrobeSettings(enable_strobe, strobe_intensity);
-
-  const currentSentence = findActiveSentence(frame, sentences);
-  const { opacity: bgStrobeOpacity, filter: bgStrobeFilter } =
-    computeWordStrobeEffect(
-      frame,
-      currentSentence,
-      safeStrobeIntensity,
-      strobeEnabled,
-    );
 
   const globalFadeOut = computeGlobalFadeOut(
     frame,
@@ -60,17 +41,7 @@ export const CaptionsDynamicsComposition: React.FC<MeowvibesiaProps> = ({
       />
       <AbsoluteFill style={{ opacity: globalFadeOut }}>
         <AbsoluteFill style={{ zIndex: 1, overflow: 'hidden' }}>
-          <div
-            style={{
-              width: '100%',
-              height: '100%',
-              opacity: bgStrobeOpacity,
-              filter: bgStrobeFilter,
-              willChange: 'opacity, filter',
-            }}
-          >
-            <BackgroundLoop bgVideoFile={bg_video_file} muted={is_muted} />
-          </div>
+          <BackgroundLoop bgVideoFile={bg_video_file} muted={is_muted} />
         </AbsoluteFill>
         <AbsoluteFill style={{ zIndex: 10, opacity: 1, pointerEvents: 'none' }}>
           <DynamicCamera

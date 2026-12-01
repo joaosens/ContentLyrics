@@ -8,15 +8,9 @@ import {
 } from 'remotion';
 import { BackgroundLoop } from '../../components/BackgroundLoop';
 import type { MeowvibesiaProps } from '../../types/lyrics';
-import {
-  computeGlobalFadeOut,
-  computeWordStrobeEffect,
-  findActiveSentence,
-  resolveStrobeSettings,
-} from '../../utils/rhythmEffects';
+import { computeGlobalFadeOut } from '../../utils/rhythmEffects';
 import { CameraDynamics } from './CameraDynamics';
 import { StaticLyrics } from './StaticLyrics';
-import { WORLD_HEIGHT, WORLD_WIDTH } from './constants';
 
 export const WhipPanComposition: React.FC<MeowvibesiaProps> = ({
   audio_file,
@@ -25,25 +19,11 @@ export const WhipPanComposition: React.FC<MeowvibesiaProps> = ({
   total_frames,
   intro_outro_focus,
   sentences,
-  enable_strobe = true,
-  strobe_intensity = 0.3,
   fade_out_frames = 0,
 }) => {
   const frame = useCurrentFrame();
   const { durationInFrames } = useVideoConfig();
   const effectiveTotalFrames = Math.max(1, total_frames || durationInFrames);
-
-  const { enabled: strobeEnabled, minOpacity: safeStrobeIntensity } =
-    resolveStrobeSettings(enable_strobe, strobe_intensity);
-
-  const currentSentence = findActiveSentence(frame, sentences);
-  const { opacity: bgStrobeOpacity, filter: bgStrobeFilter } =
-    computeWordStrobeEffect(
-      frame,
-      currentSentence,
-      safeStrobeIntensity,
-      strobeEnabled,
-    );
 
   const globalFadeOut = computeGlobalFadeOut(
     frame,
@@ -64,44 +44,11 @@ export const WhipPanComposition: React.FC<MeowvibesiaProps> = ({
           sentences={sentences}
           introOutroFocus={intro_outro_focus}
           totalFrames={effectiveTotalFrames}
+          background={
+            <BackgroundLoop bgVideoFile={bg_video_file} muted={is_muted} />
+          }
         >
-          <div
-            style={{
-              position: 'absolute',
-              left: 0,
-              top: 0,
-              width: WORLD_WIDTH,
-              height: WORLD_HEIGHT,
-              zIndex: 1,
-              overflow: 'hidden',
-            }}
-          >
-            <div
-              style={{
-                width: '100%',
-                height: '100%',
-                opacity: bgStrobeOpacity,
-                filter: bgStrobeFilter,
-                willChange: 'opacity, filter',
-              }}
-            >
-              <BackgroundLoop bgVideoFile={bg_video_file} muted={is_muted} />
-            </div>
-          </div>
-          <div
-            style={{
-              position: 'absolute',
-              left: 0,
-              top: 0,
-              width: WORLD_WIDTH,
-              height: WORLD_HEIGHT,
-              zIndex: 10,
-              opacity: 1,
-              pointerEvents: 'none',
-            }}
-          >
-            <StaticLyrics sentences={sentences} />
-          </div>
+          <StaticLyrics sentences={sentences} />
         </CameraDynamics>
         <AbsoluteFill
           style={{

@@ -19,6 +19,28 @@ interface StaticLyricsProps {
 
 const FADE_IN_FRAMES = 8;
 const FADE_OUT_FRAMES = 14;
+const WORD_UNBLUR_FRAMES = 9;
+const HALATION_ATTACK_FRAMES = 4;
+const HALATION_DECAY_FRAMES = 14;
+
+function hexToRgba(hex: string, alpha: number): string {
+  const normalized = hex.replace('#', '');
+  const fullHex =
+    normalized.length === 3
+      ? normalized
+          .split('')
+          .map((ch) => ch + ch)
+          .join('')
+      : normalized;
+  const parsed = Number.parseInt(fullHex, 16);
+  if (Number.isNaN(parsed)) {
+    return `rgba(255, 255, 255, ${alpha.toFixed(3)})`;
+  }
+  const r = (parsed >> 16) & 255;
+  const g = (parsed >> 8) & 255;
+  const b = parsed & 255;
+  return `rgba(${r}, ${g}, ${b}, ${alpha.toFixed(3)})`;
+}
 
 export const StaticLyrics: React.FC<StaticLyricsProps> = ({ sentences }) => {
   const frame = useCurrentFrame();
@@ -99,6 +121,50 @@ export const StaticLyrics: React.FC<StaticLyricsProps> = ({ sentences }) => {
                 },
               );
 
+              // Word-by-Word Unblur (12px -> 0px over the first 9 frames of the word)
+              const blurPx = interpolate(
+                frame,
+                [item.startFrame, item.startFrame + WORD_UNBLUR_FRAMES],
+                [12, 0],
+                {
+                  easing: Easing.out(Easing.cubic),
+                  extrapolateLeft: 'clamp',
+                  extrapolateRight: 'clamp',
+                },
+              );
+
+              // Film Halation: soft analog bloom only on active word, smoothly decaying after endFrame
+              const attackEnd = Math.max(
+                item.startFrame + 1,
+                Math.min(wordSafeEnd, item.startFrame + HALATION_ATTACK_FRAMES),
+              );
+              const halationIn = interpolate(
+                frame,
+                [item.startFrame, attackEnd],
+                [0.35, 1],
+                {
+                  easing: Easing.out(Easing.cubic),
+                  extrapolateLeft: 'clamp',
+                  extrapolateRight: 'clamp',
+                },
+              );
+              const halationOut = interpolate(
+                frame,
+                [wordSafeEnd, wordSafeEnd + HALATION_DECAY_FRAMES],
+                [1, 0],
+                {
+                  easing: Easing.out(Easing.cubic),
+                  extrapolateLeft: 'clamp',
+                  extrapolateRight: 'clamp',
+                },
+              );
+              const halationStrength =
+                frame < item.startFrame
+                  ? 0
+                  : frame <= wordSafeEnd
+                    ? halationIn
+                    : halationOut;
+
               const isHighlighted = item.highlight !== null;
               const baseColor =
                 item.highlight?.type === 'color'
@@ -107,12 +173,17 @@ export const StaticLyrics: React.FC<StaticLyricsProps> = ({ sentences }) => {
                     ? '#FFFFFF'
                     : '#EDE7E1';
 
-              const baseShadow =
-                item.highlight?.type === 'color'
-                  ? `0 0 18px ${item.highlight.value}aa, 0 3px 18px rgba(0, 0, 0, 0.85)`
-                  : isActive
-                    ? '0 0 18px rgba(255, 244, 236, 0.6), 0 3px 18px rgba(0, 0, 0, 0.85)'
-                    : '0 0 10px rgba(255, 244, 236, 0.25), 0 3px 16px rgba(0, 0, 0, 0.8)';
+              let baseShadow = '0 2px 10px rgba(0, 0, 0, 0.72)';
+              if (halationStrength > 0.01) {
+                if (item.highlight?.type === 'color') {
+                  baseShadow = `0 0 12px ${hexToRgba(item.highlight.value, 0.7 * halationStrength)}, 0 0 24px ${hexToRgba(item.highlight.value, 0.4 * halationStrength)}, 0 2px 12px rgba(0, 0, 0, 0.82)`;
+                } else {
+                  const innerAlpha = (0.7 * halationStrength).toFixed(3);
+                  const outerAlpha = (0.4 * halationStrength).toFixed(3);
+                  const warmAlpha = (0.22 * halationStrength).toFixed(3);
+                  baseShadow = `0 0 12px rgba(255, 255, 255, ${innerAlpha}), 0 0 24px rgba(255, 255, 255, ${outerAlpha}), 0 0 38px rgba(255, 232, 214, ${warmAlpha}), 0 2px 12px rgba(0, 0, 0, 0.82)`;
+                }
+              }
 
               const textStyle: React.CSSProperties = {
                 fontFamily: `${fontFamily}, "Playfair Display", Georgia, serif`,
@@ -135,6 +206,9 @@ export const StaticLyrics: React.FC<StaticLyricsProps> = ({ sentences }) => {
                   style={{
                     display: 'inline-block',
                     opacity: wordOpacity,
+                    filter:
+                      blurPx > 0.05 ? `blur(${blurPx.toFixed(2)}px)` : undefined,
+                    willChange: 'filter, opacity',
                   }}
                 >
                   {item.highlight?.type === 'vfx' ? (
