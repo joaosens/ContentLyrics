@@ -7,6 +7,7 @@
     "studio": "remotion studio src/index.ts",
     "build": "remotion render src/index.ts WhipPan out/video.mp4",
     "build:captions": "remotion render src/index.ts CaptionsDynamics out/captions.mp4",
+    "build:turbo": "node turbo-render.mjs",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

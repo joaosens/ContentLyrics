@@ -46,6 +46,10 @@ export const MeowvibesiaPropsSchema = z.object({
   total_frames: z.number().int().positive(),
   intro_outro_focus: z.array(z.number()).length(4),
   sentences: z.array(LyricSentenceSchema).min(1),
+  enable_strobe: z.boolean().default(true),
+  strobe_intensity: z.number().min(0).max(1).default(0.3),
+  energy_peaks: z.array(z.number().int().nonnegative()).default([]),
+  fade_out_frames: z.number().int().nonnegative().default(0),
 });
 
 export type VfxName = z.infer<typeof VfxNameSchema>;
