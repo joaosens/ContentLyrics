@@ -1,17 +1,12 @@
 import React from 'react';
-import { loadFont } from '@remotion/google-fonts/PlayfairDisplay';
 import { Easing, interpolate, useCurrentFrame } from 'remotion';
 import { LyricVfx } from '../../components/vfx/LyricVfx';
+import { getTypographyConfig } from '../../config/typography';
 import {
   getSentenceBoxSize,
   type LyricSentence,
 } from '../../types/lyrics';
 import { WORLD_HEIGHT, WORLD_WIDTH } from './constants';
-
-const { fontFamily } = loadFont('normal', {
-  weights: ['400', '600', '700'],
-  subsets: ['latin'],
-});
 
 interface StaticLyricsProps {
   sentences: LyricSentence[];
@@ -44,6 +39,7 @@ function hexToRgba(hex: string, alpha: number): string {
 
 export const StaticLyrics: React.FC<StaticLyricsProps> = ({ sentences }) => {
   const frame = useCurrentFrame();
+  const typography = getTypographyConfig();
 
   return (
     <div
@@ -78,7 +74,12 @@ export const StaticLyrics: React.FC<StaticLyricsProps> = ({ sentences }) => {
           },
         );
 
-        const baseFontSize = boxW <= 200 ? 15 : boxW <= 380 ? 22 : 34;
+        const baseFontSize =
+          boxW <= 200
+            ? typography.fontSizeSmall
+            : boxW <= 380
+              ? typography.fontSizeMedium
+              : typography.fontSizeLarge;
         const boxPadding =
           boxW <= 200 ? '6px 10px' : boxW <= 380 ? '8px 14px' : '12px 20px';
         const wordGap =
@@ -170,8 +171,8 @@ export const StaticLyrics: React.FC<StaticLyricsProps> = ({ sentences }) => {
                 item.highlight?.type === 'color'
                   ? item.highlight.value
                   : isActive
-                    ? '#FFFFFF'
-                    : '#EDE7E1';
+                    ? typography.colorActive
+                    : typography.colorInactive;
 
               let baseShadow = '0 2px 10px rgba(0, 0, 0, 0.72)';
               if (halationStrength > 0.01) {
@@ -186,12 +187,20 @@ export const StaticLyrics: React.FC<StaticLyricsProps> = ({ sentences }) => {
               }
 
               const textStyle: React.CSSProperties = {
-                fontFamily: `${fontFamily}, "Playfair Display", Georgia, serif`,
-                fontSize: isHighlighted ? baseFontSize + 4 : baseFontSize,
-                fontWeight: isHighlighted || isActive ? 600 : 400,
-                fontStyle: isHighlighted ? 'italic' : 'normal',
-                letterSpacing: '0.02em',
-                lineHeight: 1.2,
+                fontFamily: typography.fontFamily,
+                fontSize: isHighlighted
+                  ? baseFontSize + typography.highlightSizeBoost
+                  : baseFontSize,
+                fontWeight:
+                  isHighlighted || isActive
+                    ? typography.fontWeightActive
+                    : typography.fontWeightNormal,
+                fontStyle:
+                  isHighlighted && typography.highlightItalic
+                    ? 'italic'
+                    : 'normal',
+                letterSpacing: typography.letterSpacing,
+                lineHeight: typography.lineHeight,
                 color: baseColor,
                 textShadow: baseShadow,
                 userSelect: 'none',

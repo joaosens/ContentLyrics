@@ -91,6 +91,7 @@ Copy-Item .env.example .env
 | **Pipeline** | `VIDEO_FPS`, `WHISPER_MODEL`, `ALIGN_LANGUAGE`, `DEFAULT_AUDIO_PATH`, `DEFAULT_LYRICS_PATH`, `DEFAULT_BG_VIDEO`, `DEFAULT_BG_DURATION_SECONDS` | FPS (`30`), modelo Whisper (`base`), idioma e caminhos padrão em `assets/`. |
 | **Canvas e Colisão** | `BG_WIDTH`, `BG_HEIGHT`, `FORBIDDEN_ZONES`, `INTRO_OUTRO_FOCUS_ZONE`, `MAX_COLLISION_RETRIES` | Dimensões do Mundo (`1920x1080`), retângulos proibidos (`X,Y,W,H;` separados por `;`) e área de foco inicial/final. |
 | **Perfis de Box** | `BOX_SMALL_SIZE/WEIGHT/MIN_DISTANCE`, `BOX_MEDIUM_*`, `BOX_LARGE_*` | Tamanhos (`150x75`, `300x150`, `500x200`), pesos de sorteio (`35/35/30`) e distância mínima condicional em pixels. |
+| **Tipografia (`REMOTION_FONT_*`)** | `REMOTION_FONT_FAMILY`, `REMOTION_FONT_SIZE_SMALL/MEDIUM/LARGE`, `REMOTION_FONT_HIGHLIGHT_SIZE_BOOST`, `REMOTION_FONT_WEIGHT_NORMAL/ACTIVE`, `REMOTION_FONT_COLOR_ACTIVE/INACTIVE`, `REMOTION_FONT_LETTER_SPACING`, `REMOTION_FONT_LINE_HEIGHT`, `REMOTION_FONT_HIGHLIGHT_ITALIC` | Fonte (Google Fonts pré-configuradas: `Playfair Display`, `Cormorant Garamond`, `EB Garamond`, `Cinzel`, `Lora` ou fonte customizada), tamanhos por perfil de box, pesos, cores, espaçamento e itálico de highlight lidos pelo Remotion. |
 
 ---
 
@@ -197,6 +198,8 @@ npm run build:turbo -- meu_video
 npm run build           # Render padrão da composição WhipPan -> out/video.mp4
 npm run build:captions  # Render da composição backup CaptionsDynamics -> out/captions.mp4
 npm run typecheck       # Verificação TypeScript (tsc --noEmit)
+npx remotion render src/index.ts WhipPan "out/do-i-wanna-know-edit.mp4" --concurrency=2 --image-format=jpeg --x264-preset=ultrafast --pixel-format=yuv420p 
+npx remotion render src/index.ts WhipPan "out/do-i-wanna-know-edit.mp4" --concurrency=2 --image-format=png --x264-preset=slow --pixel-format=yuv420p --crf=18
 ```
 
 ---

@@ -1,16 +1,11 @@
 import React from 'react';
-import { loadFont } from '@remotion/google-fonts/PlayfairDisplay';
 import { AbsoluteFill, Easing, interpolate, useCurrentFrame } from 'remotion';
+import { getTypographyConfig } from '../../config/typography';
 import {
   getSentenceBoxSize,
   type LyricSentence,
 } from '../../types/lyrics';
 import { LyricVfx } from '../../components/vfx/LyricVfx';
-
-const { fontFamily } = loadFont('normal', {
-  weights: ['400', '600', '700'],
-  subsets: ['latin'],
-});
 
 interface KineticLyricsProps {
   sentences: LyricSentence[];
@@ -22,6 +17,7 @@ const WORD_FADE_IN = 6;
 
 export const KineticLyrics: React.FC<KineticLyricsProps> = ({ sentences }) => {
   const frame = useCurrentFrame();
+  const typography = getTypographyConfig();
 
   return (
     <AbsoluteFill style={{ pointerEvents: 'none', overflow: 'visible' }}>
@@ -124,8 +120,8 @@ export const KineticLyrics: React.FC<KineticLyricsProps> = ({ sentences }) => {
                 item.highlight?.type === 'color'
                   ? item.highlight.value
                   : isActive
-                    ? '#FFFFFF'
-                    : '#EDE7E1';
+                    ? typography.colorActive
+                    : typography.colorInactive;
 
               const baseShadow =
                 item.highlight?.type === 'color'
@@ -135,12 +131,18 @@ export const KineticLyrics: React.FC<KineticLyricsProps> = ({ sentences }) => {
                     : '0 0 14px rgba(255, 244, 236, 0.28), 0 4px 22px rgba(0, 0, 0, 0.78)';
 
               const textStyle: React.CSSProperties = {
-                fontFamily: `${fontFamily}, "Playfair Display", Georgia, serif`,
-                fontSize: isHighlighted ? 62 : 56,
-                fontWeight: isHighlighted || isActive ? 600 : 400,
-                fontStyle: isHighlighted ? 'italic' : 'normal',
-                letterSpacing: '0.025em',
-                lineHeight: 1.2,
+                fontFamily: typography.fontFamily,
+                fontSize: isHighlighted ? 56 + typography.highlightSizeBoost : 56,
+                fontWeight:
+                  isHighlighted || isActive
+                    ? typography.fontWeightActive
+                    : typography.fontWeightNormal,
+                fontStyle:
+                  isHighlighted && typography.highlightItalic
+                    ? 'italic'
+                    : 'normal',
+                letterSpacing: typography.letterSpacing,
+                lineHeight: typography.lineHeight,
                 color: baseColor,
                 textShadow: baseShadow,
                 filter:
