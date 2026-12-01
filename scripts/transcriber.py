@@ -32,7 +32,7 @@ INTRO_OUTRO_GUARD_SECONDS = 5.0
 INTRO_OUTRO_FOCUS_MARGIN_PX = 80
 LYRIC_FADE_IN_BUFFER_FRAMES = 8
 LYRIC_FADE_OUT_BUFFER_FRAMES = 14
-TIME_COLLISION_MARGIN_FRAMES = 5
+MAX_STACK_SIZE = 2
 STACK_GAP_PX = 24
 BOX_PROFILES: dict[str, tuple[int, int]] = {
     "SMALL": (150, 75),
@@ -650,9 +650,9 @@ def reconcile_words_to_lines(
 
 def group_colliding_sentences(
     pending_sentences: list[dict[str, Any]],
-    margin_frames: int = TIME_COLLISION_MARGIN_FRAMES,
+    max_stack_size: int = MAX_STACK_SIZE,
 ) -> list[list[dict[str, Any]]]:
-    """Group temporally overlapping sentences within `margin_frames` into SentenceGroups."""
+    """Group strictly overlapping sentences (startFrame < group_end) capped at `max_stack_size`."""
     if not pending_sentences:
         return []
 
@@ -664,7 +664,7 @@ def group_colliding_sentences(
     group_end = -1
 
     for item in ordered:
-        if groups and item["startFrame"] < group_end + margin_frames:
+        if groups and len(groups[-1]) < max_stack_size and item["startFrame"] < group_end:
             groups[-1].append(item)
             group_end = max(group_end, item["endFrame"])
         else:

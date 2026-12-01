@@ -16,7 +16,9 @@ import {
   ESTABLISHING_FRAMES,
   INTRO_OUTRO_SCALE,
   MAX_CAMERA_SCALE,
+  MAX_TRANSIT_FRAMES,
   MIN_CAMERA_SCALE,
+  MIN_TRANSIT_FRAMES,
   SCALE_BOX_PADDING,
   WHIP_PAN_SPRING_CONFIG,
   WORLD_HEIGHT,
@@ -41,6 +43,7 @@ interface CameraPose {
   fromY: number;
   fromScale: number;
   transitionStartFrame: number;
+  transitDuration: number;
 }
 
 function getGroupCenter(group: SentenceGroup): { x: number; y: number } {
@@ -93,7 +96,7 @@ function resolveActiveGroupIndex(
   groups: SentenceGroup[],
   frame: number,
 ): number {
-  for (let i = 0; i < groups.length; i += 1) {
+  for (let i = groups.length - 1; i >= 0; i -= 1) {
     const g = groups[i];
     if (frame >= g.startFrame && frame <= g.endFrame) {
       return i;
@@ -154,6 +157,7 @@ function buildPoseForState(
       fromY: clampedHero.y,
       fromScale: INTRO_OUTRO_SCALE,
       transitionStartFrame: 0,
+      transitDuration: MIN_TRANSIT_FRAMES,
     };
   }
 
@@ -185,6 +189,7 @@ function buildPoseForState(
       fromY: lastClamped.y,
       fromScale: lastScale,
       transitionStartFrame: outroStart,
+      transitDuration: 24,
     };
   }
 
@@ -215,6 +220,7 @@ function buildPoseForState(
       fromY: clampedHero.y,
       fromScale: INTRO_OUTRO_SCALE,
       transitionStartFrame: ESTABLISHING_FRAMES,
+      transitDuration: 24,
     };
   }
 
@@ -233,6 +239,12 @@ function buildPoseForState(
     viewportHeight,
   );
 
+  const rawGap = currentGroup.startFrame - prevGroup.endFrame;
+  const transitDuration = Math.max(
+    MIN_TRANSIT_FRAMES,
+    Math.min(rawGap, MAX_TRANSIT_FRAMES),
+  );
+
   return {
     targetX: clampedCurrent.x,
     targetY: clampedCurrent.y,
@@ -241,6 +253,7 @@ function buildPoseForState(
     fromY: clampedPrev.y,
     fromScale: prevScale,
     transitionStartFrame: currentGroup.startFrame,
+    transitDuration,
   };
 }
 
@@ -267,6 +280,7 @@ function evaluateSpringValues(
           frame: Math.max(0, frame - pose.transitionStartFrame),
           fps,
           config: WHIP_PAN_SPRING_CONFIG,
+          durationInFrames: Math.max(MIN_TRANSIT_FRAMES, pose.transitDuration),
         });
 
   const animatedX = pose.fromX + (pose.targetX - pose.fromX) * springValue;

@@ -1,6 +1,6 @@
 import { getSentenceBoxSize, type LyricSentence } from '../types/lyrics';
 
-export const TIME_COLLISION_MARGIN_FRAMES = 5;
+export const MAX_STACK_SIZE = 2;
 export const STACK_GAP_PX = 24;
 
 export interface StackedSentence {
@@ -33,7 +33,7 @@ interface RawSentenceEntry {
 }
 
 /**
- * Group temporally overlapping sentences (within a 5-frame safety margin),
+ * Group strictly overlapping sentences (startFrame < group.endFrame) capped at MAX_STACK_SIZE,
  * stack collided sentences vertically along the Y axis, and compute the group's bounding box.
  */
 export function groupCollidingSentences(
@@ -67,7 +67,8 @@ export function groupCollidingSentences(
     const lastGroup = acc[acc.length - 1];
     if (
       lastGroup &&
-      entry.sentence.startFrame < lastGroup.endFrame + TIME_COLLISION_MARGIN_FRAMES
+      lastGroup.entries.length < MAX_STACK_SIZE &&
+      entry.sentence.startFrame < lastGroup.endFrame
     ) {
       lastGroup.entries.push(entry);
       lastGroup.endFrame = Math.max(lastGroup.endFrame, entry.sentence.endFrame);
