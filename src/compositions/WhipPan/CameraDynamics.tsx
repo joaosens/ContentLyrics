@@ -5,6 +5,7 @@ import {
   useCurrentFrame,
   useVideoConfig,
 } from 'remotion';
+import { getCameraFocusConfig } from '../../config/camera';
 import { type LyricSentence } from '../../types/lyrics';
 import {
   groupCollidingSentences,
@@ -13,7 +14,6 @@ import {
 import {
   BACKGROUND_PARALLAX_FACTOR,
   BREATHING_SCALE_AMPLITUDE,
-  ESTABLISHING_FRAMES,
   INTRO_OUTRO_SCALE,
   MAX_CAMERA_SCALE,
   MAX_TRANSIT_FRAMES,
@@ -117,9 +117,10 @@ function resolveActiveGroupIndex(
 function resolvePhaseAndGroup(
   frame: number,
   groups: SentenceGroup[],
+  introFocusFrames: number,
   outroStart: number,
 ): { phase: CameraPhase; activeGroupIdx: number } {
-  if (groups.length === 0 || frame < ESTABLISHING_FRAMES) {
+  if (groups.length === 0 || (introFocusFrames > 0 && frame < introFocusFrames)) {
     return { phase: 'intro', activeGroupIdx: -1 };
   }
   if (frame >= outroStart) {
@@ -138,6 +139,7 @@ function buildPoseForState(
   heroCenter: { x: number; y: number },
   viewportWidth: number,
   viewportHeight: number,
+  introFocusFrames: number,
   outroStart: number,
 ): CameraPose {
   const clampedHero = clampCameraFocus(
@@ -164,7 +166,7 @@ function buildPoseForState(
   if (phase === 'outro') {
     const lastIdx = resolveActiveGroupIndex(
       groups,
-      Math.max(ESTABLISHING_FRAMES, outroStart - 1),
+      Math.max(introFocusFrames, outroStart - 1),
     );
     const lastGroup = groups[lastIdx];
     const lastScale = computeGroupScale(
@@ -208,10 +210,10 @@ function buildPoseForState(
     viewportHeight,
   );
 
-  const firstPostIntroIdx = resolveActiveGroupIndex(groups, ESTABLISHING_FRAMES);
+  const firstPostIntroIdx = resolveActiveGroupIndex(groups, introFocusFrames);
   const isInitialWhipIn = activeGroupIdx <= firstPostIntroIdx;
 
-  if (isInitialWhipIn) {
+  if (isInitialWhipIn && introFocusFrames > 0) {
     return {
       targetX: clampedCurrent.x,
       targetY: clampedCurrent.y,
@@ -219,8 +221,21 @@ function buildPoseForState(
       fromX: clampedHero.x,
       fromY: clampedHero.y,
       fromScale: INTRO_OUTRO_SCALE,
-      transitionStartFrame: ESTABLISHING_FRAMES,
+      transitionStartFrame: introFocusFrames,
       transitDuration: 24,
+    };
+  }
+
+  if (isInitialWhipIn) {
+    return {
+      targetX: clampedCurrent.x,
+      targetY: clampedCurrent.y,
+      targetScale,
+      fromX: clampedCurrent.x,
+      fromY: clampedCurrent.y,
+      fromScale: targetScale,
+      transitionStartFrame: 0,
+      transitDuration: MIN_TRANSIT_FRAMES,
     };
   }
 
@@ -316,10 +331,16 @@ export const CameraDynamics: React.FC<CameraDynamicsProps> = ({
     [fx, fy, fw, fh],
   );
 
-  const outroStart = Math.max(
-    ESTABLISHING_FRAMES,
-    totalFrames - ESTABLISHING_FRAMES,
-  );
+  const { introFocusDurationFrames, outroFocusDurationFrames } =
+    getCameraFocusConfig();
+
+  const outroStart =
+    outroFocusDurationFrames > 0
+      ? Math.max(
+          introFocusDurationFrames,
+          totalFrames - outroFocusDurationFrames,
+        )
+      : totalFrames;
 
   const groups = useMemo(
     () => groupCollidingSentences(sentences, WORLD_WIDTH, WORLD_HEIGHT),
@@ -329,6 +350,7 @@ export const CameraDynamics: React.FC<CameraDynamicsProps> = ({
   const { phase, activeGroupIdx } = resolvePhaseAndGroup(
     frame,
     groups,
+    introFocusDurationFrames,
     outroStart,
   );
 
@@ -342,6 +364,7 @@ export const CameraDynamics: React.FC<CameraDynamicsProps> = ({
         heroCenter,
         width,
         height,
+        introFocusDurationFrames,
         outroStart,
       ),
     [
@@ -351,6 +374,7 @@ export const CameraDynamics: React.FC<CameraDynamicsProps> = ({
       heroCenter,
       width,
       height,
+      introFocusDurationFrames,
       outroStart,
     ],
   );
@@ -373,7 +397,12 @@ export const CameraDynamics: React.FC<CameraDynamicsProps> = ({
 
   if (lastFrameRef.current !== frame - 1) {
     const prevFrame = Math.max(0, frame - 1);
-    const prevState = resolvePhaseAndGroup(prevFrame, groups, outroStart);
+    const prevState = resolvePhaseAndGroup(
+      prevFrame,
+      groups,
+      introFocusDurationFrames,
+      outroStart,
+    );
     const prevPose = buildPoseForState(
       prevState.phase,
       prevState.activeGroupIdx,
@@ -381,6 +410,7 @@ export const CameraDynamics: React.FC<CameraDynamicsProps> = ({
       heroCenter,
       width,
       height,
+      introFocusDurationFrames,
       outroStart,
     );
     const prevEvaluated = evaluateSpringValues(

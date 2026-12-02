@@ -7,6 +7,7 @@ import {
   useCurrentFrame,
   useVideoConfig,
 } from 'remotion';
+import { getCameraFocusConfig } from '../../config/camera';
 import {
   getSentenceBoxSize,
   type LyricSentence,
@@ -20,7 +21,6 @@ interface DynamicCameraProps {
 }
 
 const PAN_TRANSITION_FRAMES = 14;
-const INTRO_OUTRO_WINDOW_FRAMES = 150;
 
 function resolveActiveSentenceIndex(
   sentences: LyricSentence[],
@@ -72,12 +72,18 @@ export const DynamicCamera: React.FC<DynamicCameraProps> = ({
     return <AbsoluteFill>{children}</AbsoluteFill>;
   }
 
+  const { introFocusDurationFrames, outroFocusDurationFrames } =
+    getCameraFocusConfig();
+
   const firstSentence = sentences[0];
   const lastSentence = sentences[sentences.length - 1];
   const inIntroGap =
-    frame < INTRO_OUTRO_WINDOW_FRAMES && frame < firstSentence.startFrame;
+    introFocusDurationFrames > 0 &&
+    frame < introFocusDurationFrames &&
+    frame < firstSentence.startFrame;
   const inOutroGap =
-    frame > totalFrames - INTRO_OUTRO_WINDOW_FRAMES &&
+    outroFocusDurationFrames > 0 &&
+    frame > totalFrames - outroFocusDurationFrames &&
     frame > lastSentence.endFrame;
 
   const activeIdx = resolveActiveSentenceIndex(sentences, frame);

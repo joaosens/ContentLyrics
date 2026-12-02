@@ -28,7 +28,7 @@ DATA_DIR = ROOT_DIR / "data"
 INDEX_LYRICS_PATH = ROOT_DIR / "INDEX_LYRICS.md"
 
 FPS = 30
-INTRO_OUTRO_GUARD_SECONDS = 5.0
+DEFAULT_FOCUS_DURATION_FRAMES = 150
 INTRO_OUTRO_FOCUS_MARGIN_PX = 80
 LYRIC_FADE_IN_BUFFER_FRAMES = 8
 LYRIC_FADE_OUT_BUFFER_FRAMES = 14
@@ -109,6 +109,28 @@ class LayoutConfig:
     forbidden_zones: tuple[Rect, ...]
     intro_outro_focus: Rect
     max_retries: int
+    intro_focus_duration_frames: int = DEFAULT_FOCUS_DURATION_FRAMES
+    outro_focus_duration_frames: int = DEFAULT_FOCUS_DURATION_FRAMES
+
+
+def parse_env_int(name: str, default: int, min_value: int = 0) -> int:
+    """Parse an integer env variable (stripping quotes and inline comments) with safe fallback."""
+    raw = os.getenv(name)
+    if raw is None:
+        return default
+    cleaned = raw.strip()
+    quote_match = re.match(r'^([\'"])(.*)\1(?:\s+#.*)?$', cleaned)
+    if quote_match:
+        cleaned = quote_match.group(2).strip()
+    else:
+        cleaned = re.split(r"\s+#", cleaned, maxsplit=1)[0].strip().strip("'\"")
+    if not cleaned:
+        return default
+    try:
+        parsed = int(cleaned)
+    except ValueError:
+        return default
+    return parsed if parsed >= min_value else default
 
 
 def parse_rect(raw: str, label: str) -> Rect:
@@ -185,6 +207,16 @@ def load_layout_config() -> LayoutConfig:
 
     forbidden_raw = os.getenv("FORBIDDEN_ZONES", "")
     focus_raw = os.getenv("INTRO_OUTRO_FOCUS_ZONE", "660,240,600,600")
+    intro_focus_frames = parse_env_int(
+        "INTRO_FOCUS_DURATION_FRAMES",
+        DEFAULT_FOCUS_DURATION_FRAMES,
+        min_value=0,
+    )
+    outro_focus_frames = parse_env_int(
+        "OUTRO_FOCUS_DURATION_FRAMES",
+        DEFAULT_FOCUS_DURATION_FRAMES,
+        min_value=0,
+    )
 
     return LayoutConfig(
         bg_width=bg_width,
@@ -193,6 +225,8 @@ def load_layout_config() -> LayoutConfig:
         forbidden_zones=parse_forbidden_zones(forbidden_raw),
         intro_outro_focus=parse_rect(focus_raw, "INTRO_OUTRO_FOCUS_ZONE"),
         max_retries=max(1, max_retries),
+        intro_focus_duration_frames=intro_focus_frames,
+        outro_focus_duration_frames=outro_focus_frames,
     )
 
 
@@ -200,18 +234,20 @@ def is_sentence_in_intro_or_outro(
     start_frame: int,
     end_frame: int,
     total_frames: int,
-    fps: int = FPS,
-    guard_seconds: float = INTRO_OUTRO_GUARD_SECONDS,
+    intro_focus_frames: int = DEFAULT_FOCUS_DURATION_FRAMES,
+    outro_focus_frames: int = DEFAULT_FOCUS_DURATION_FRAMES,
     fade_out_frames: int = 0,
 ) -> bool:
-    """Return True if the sentence's visual lifetime overlaps the Intro or Outro window."""
-    intro_end_frame = int(round(max(0.0, guard_seconds) * fps))
-    outro_window_frames = max(intro_end_frame, max(0, fade_out_frames))
+    """Return True if the sentence's visual lifetime overlaps the Intro or Outro focus window."""
+    intro_end_frame = max(0, intro_focus_frames)
+    outro_window_frames = max(max(0, outro_focus_frames), max(0, fade_out_frames))
     outro_start_frame = max(0, total_frames - outro_window_frames)
 
     vis_start = max(0, start_frame - LYRIC_FADE_IN_BUFFER_FRAMES)
     vis_end = end_frame + LYRIC_FADE_OUT_BUFFER_FRAMES
-    return vis_start < intro_end_frame or vis_end > outro_start_frame
+    in_intro = intro_end_frame > 0 and vis_start < intro_end_frame
+    in_outro = outro_window_frames > 0 and vis_end > outro_start_frame
+    return in_intro or in_outro
 
 
 def _is_valid_box_placement(
@@ -682,7 +718,6 @@ def align_and_build_sentences(
     config: LayoutConfig,
     rng: random.Random,
     fade_out_frames: int = 0,
-    intro_outro_guard_seconds: float = INTRO_OUTRO_GUARD_SECONDS,
 ) -> tuple[list[dict[str, Any]], int, int]:
     """Run forced alignment with stable-ts, group by sentence lines, and place non-colliding boxes."""
     audio_np, audio_duration = load_audio_mono_16k(audio_path)
@@ -766,8 +801,8 @@ def align_and_build_sentences(
             start_frame=group_start,
             end_frame=group_end,
             total_frames=int(total_frames),
-            fps=FPS,
-            guard_seconds=intro_outro_guard_seconds,
+            intro_focus_frames=config.intro_focus_duration_frames,
+            outro_focus_frames=config.outro_focus_duration_frames,
             fade_out_frames=fade_out_frames,
         )
         avoid_zone = config.intro_outro_focus if is_protected_window else None
@@ -1031,13 +1066,15 @@ def main() -> None:
                 s["startFrame"],
                 s["endFrame"],
                 total_frames,
-                fps=FPS,
+                intro_focus_frames=layout_config.intro_focus_duration_frames,
+                outro_focus_frames=layout_config.outro_focus_duration_frames,
                 fade_out_frames=fade_out_frames,
             )
         )
         console.print(
             f"[green]Zonas temporais Intro/Outro:[/green] {protected_count}/{len(sentences)} frase(s) "
-            f"afastada(s) de INTRO_OUTRO_FOCUS_ZONE {layout_config.intro_outro_focus.to_list()}."
+            f"afastada(s) de INTRO_OUTRO_FOCUS_ZONE {layout_config.intro_outro_focus.to_list()} "
+            f"(intro={layout_config.intro_focus_duration_frames}f, outro={layout_config.outro_focus_duration_frames}f)."
         )
 
         # 5. Exibição e injeção de highlights

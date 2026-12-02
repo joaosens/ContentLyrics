@@ -3,6 +3,11 @@ import { loadFont as loadCormorantGaramond } from '@remotion/google-fonts/Cormor
 import { loadFont as loadEBGaramond } from '@remotion/google-fonts/EBGaramond';
 import { loadFont as loadLora } from '@remotion/google-fonts/Lora';
 import { loadFont as loadPlayfairDisplay } from '@remotion/google-fonts/PlayfairDisplay';
+import {
+  readEnvBool,
+  readEnvNumber,
+  readEnvString,
+} from './env';
 
 export interface TypographyConfig {
   fontFamily: string;
@@ -79,54 +84,6 @@ export function resolveFontFamily(rawFamily: string): string {
 
   const fallback = loadCachedGoogleFont('playfairdisplay');
   return `"${rawFamily}", ${fallback}, Georgia, serif`;
-}
-
-function stripInlineCommentAndQuotes(raw: string): string {
-  const trimmed = raw.trim();
-  const quoteMatch = trimmed.match(/^(['"])(.*)\1(?:\s+#.*)?$/);
-  if (quoteMatch) {
-    return quoteMatch[2].trim();
-  }
-  const hashIdx = trimmed.indexOf(' #');
-  const withoutComment =
-    hashIdx >= 0 ? trimmed.slice(0, hashIdx).trim() : trimmed;
-  return withoutComment.replace(/^['"]|['"]$/g, '').trim();
-}
-
-function readEnvRaw(key: string): string | undefined {
-  if (typeof process === 'undefined' || !process.env) {
-    return undefined;
-  }
-  const value = process.env[key];
-  if (value === undefined) {
-    return undefined;
-  }
-  const cleaned = stripInlineCommentAndQuotes(value);
-  return cleaned.length > 0 ? cleaned : undefined;
-}
-
-function readEnvString(key: string, fallback: string): string {
-  return readEnvRaw(key) ?? fallback;
-}
-
-function readEnvNumber(key: string, fallback: number, min = 0): number {
-  const raw = readEnvRaw(key);
-  if (raw === undefined) {
-    return fallback;
-  }
-  const parsed = Number.parseFloat(raw);
-  if (!Number.isFinite(parsed) || parsed < min) {
-    return fallback;
-  }
-  return parsed;
-}
-
-function readEnvBool(key: string, fallback: boolean): boolean {
-  const raw = readEnvRaw(key);
-  if (raw === undefined) {
-    return fallback;
-  }
-  return !['false', '0', 'no', 'n', 'off'].includes(raw.toLowerCase());
 }
 
 /**

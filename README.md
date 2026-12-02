@@ -89,9 +89,10 @@ Copy-Item .env.example .env
 | Grupo | Variáveis | Descrição |
 | :--- | :--- | :--- |
 | **Pipeline** | `VIDEO_FPS`, `WHISPER_MODEL`, `ALIGN_LANGUAGE`, `DEFAULT_AUDIO_PATH`, `DEFAULT_LYRICS_PATH`, `DEFAULT_BG_VIDEO`, `DEFAULT_BG_DURATION_SECONDS` | FPS (`30`), modelo Whisper (`base`), idioma e caminhos padrão em `assets/`. |
-| **Canvas e Colisão** | `BG_WIDTH`, `BG_HEIGHT`, `FORBIDDEN_ZONES`, `INTRO_OUTRO_FOCUS_ZONE`, `MAX_COLLISION_RETRIES` | Dimensões do Mundo (`1920x1080`), retângulos proibidos (`X,Y,W,H;` separados por `;`) e área de foco inicial/final. |
+| **Canvas e Colisão** | `BG_WIDTH`, `BG_HEIGHT`, `FORBIDDEN_ZONES`, `INTRO_OUTRO_FOCUS_ZONE`, `INTRO_FOCUS_DURATION_FRAMES`, `OUTRO_FOCUS_DURATION_FRAMES`, `MAX_COLLISION_RETRIES` | Dimensões do Mundo (`1920x1080`), retângulos proibidos (`X,Y,W,H;` separados por `;`), área de foco inicial/final e duração da janela de Intro/Outro em frames (fallback `150` frames = `5s` a `30 FPS`). |
 | **Perfis de Box** | `BOX_SMALL_SIZE/WEIGHT/MIN_DISTANCE`, `BOX_MEDIUM_*`, `BOX_LARGE_*` | Tamanhos (`150x75`, `300x150`, `500x200`), pesos de sorteio (`35/35/30`) e distância mínima condicional em pixels. |
 | **Tipografia (`REMOTION_FONT_*`)** | `REMOTION_FONT_FAMILY`, `REMOTION_FONT_SIZE_SMALL/MEDIUM/LARGE`, `REMOTION_FONT_HIGHLIGHT_SIZE_BOOST`, `REMOTION_FONT_WEIGHT_NORMAL/ACTIVE`, `REMOTION_FONT_COLOR_ACTIVE/INACTIVE`, `REMOTION_FONT_LETTER_SPACING`, `REMOTION_FONT_LINE_HEIGHT`, `REMOTION_FONT_HIGHLIGHT_ITALIC` | Fonte (Google Fonts pré-configuradas: `Playfair Display`, `Cormorant Garamond`, `EB Garamond`, `Cinzel`, `Lora` ou fonte customizada), tamanhos por perfil de box, pesos, cores, espaçamento e itálico de highlight lidos pelo Remotion. |
+| **VFX (`VFX_*`)** | `VFX_GLOW_*`, `VFX_LIGHT_LEAK_*`, `VFX_LENS_FLARE_*`, `VFX_BLUR_*`, `VFX_GLITCH_*` | Cores hexadecimais, opacidades, espalhamento (*blur/radius*), dimensões e amplitudes dos efeitos de palavra em `LyricVfx.tsx` (veja `.env.example`). |
 
 ---
 
@@ -133,16 +134,16 @@ Após o alinhamento, cada palavra recebe um índice numérico sequencial `[0..N-
 
 ## VFX Disponíveis (`src/components/vfx/LyricVfx.tsx`)
 
-Todos os efeitos são determinísticos e derivados de `useCurrentFrame()` e `localFrame` (frames desde o `startFrame` da palavra):
+Todos os efeitos são determinísticos e derivados de `useCurrentFrame()` e `localFrame` (frames desde o `startFrame` da palavra), com parâmetros calibráveis no `.env` via `VFX_*` (`src/config/vfx.ts`):
 
-| Nome (`vfx`) | Comportamento Visual | Detalhes Técnicos |
+| Nome (`vfx`) | Comportamento Visual | Detalhes Técnicos & Principais Vars `.env` |
 | :--- | :--- | :--- |
-| `glow` | **Brilho Etéreo Pulsante** | Aplica texto em `#FFF7FA` com 3 camadas de `textShadow` em tons rosa/lilás + `drop-shadow`, pulsando em onda senoidal suave (`innerRadius` `6–14px`, `outerRadius` `18–38px`). |
-| `glitch` | **Aberração Cromática & Tremor** | Cria duas camadas fantasma (`#00F0FF` e `#FF2A85` com `mixBlendMode: 'screen'`) deslocadas horizontalmente e alterna rajadas curtas de trepidação (`jitterX`/`jitterY`) determinísticas por frame. |
-| `lens_flare` | **Feixe Anamórfico de Lente** | Renderiza um risco luminoso horizontal (`linear-gradient` com `blur(3px)`) atrás da palavra, variando largura (`140px–260px`) e opacidade (`0.45–0.90`) com halo rosado. |
-| `light_leak` | **Vazamento de Luz Analógico** | Projeta uma mancha radial quente (âmbar e rosa com `blur(12px)` e `mixBlendMode: 'screen'`) que desliza horizontalmente de `-45px` a `+45px` nos primeiros 30 frames da palavra. |
-| `blur` | **Pulso Dreamcore Desfocado** | Oscila o desfoque (`0.8px–4.2px`) e o espaçamento entre letras (`0.03em–0.085em`) em tom lavanda (`#EAE2F8`) com brilho difuso suave. |
-| *Qualquer outro nome* | **Fallback Suave (`glow` simples)** | Qualquer outro identificador válido (`[a-zA-Z0-9_-]+`) cai em um fallback com `textShadow` rosado pulsante (`14px–30px`) sem quebrar o render. |
+| `glow` | **Brilho Etéreo Pulsante** | 3 camadas de `textShadow` + `drop-shadow` em onda senoidal (`VFX_GLOW_COLOR`, `VFX_GLOW_INNER_RADIUS_MIN/MAX`, `VFX_GLOW_OUTER_RADIUS_MIN/MAX`, `VFX_GLOW_OPACITY_*`, `VFX_GLOW_PULSE_SPEED`). |
+| `glitch` | **Aberração Cromática & Tremor** | Duas camadas fantasma com `mixBlendMode: 'screen'` e rajadas determinísticas por frame (`VFX_GLITCH_TEXT_COLOR`, `VFX_GLITCH_CHANNEL_1/2_COLOR`, `VFX_GLITCH_JITTER_X/Y`, `VFX_GLITCH_CHANNEL_SHIFT_*`). |
+| `lens_flare` | **Feixe Anamórfico de Lente** | Risco luminoso horizontal atrás da palavra (`VFX_LENS_FLARE_COLOR`, `VFX_LENS_FLARE_STREAK_COLOR`, `VFX_LENS_FLARE_HALO_COLOR`, `VFX_LENS_FLARE_STREAK_WIDTH_MIN/MAX`, `VFX_LENS_FLARE_BLUR`). |
+| `light_leak` | **Vazamento de Luz Analógico** | Mancha radial dupla com varredura horizontal e `mixBlendMode: 'screen'` (`VFX_LIGHT_LEAK_TEXT_COLOR`, `VFX_LIGHT_LEAK_COLOR_1/2`, `VFX_LIGHT_LEAK_BLUR`, `VFX_LIGHT_LEAK_WIDTH/HEIGHT`, `VFX_LIGHT_LEAK_SWEEP_PX`). |
+| `blur` | **Pulso Dreamcore Desfocado** | Oscila o desfoque e o `letterSpacing` com halo suave (`VFX_BLUR_COLOR`, `VFX_BLUR_MIN/MAX`, `VFX_BLUR_SPACING_MIN/MAX`, `VFX_BLUR_SHADOW_*`). |
+| *Qualquer outro nome* | **Fallback Suave (`glow` simples)** | Qualquer outro identificador válido (`[a-zA-Z0-9_-]+`) cai em um fallback com `textShadow` pulsante usando `VFX_GLOW_*`. |
 
 ---
 

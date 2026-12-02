@@ -1,6 +1,6 @@
 export const WORLD_WIDTH = 1920;
 export const WORLD_HEIGHT = 1080;
-export const ESTABLISHING_FRAMES = 90;
+export const ESTABLISHING_FRAMES = 150;
 
 export const INTRO_OUTRO_SCALE = 1.8;
 export const MIN_CAMERA_SCALE = 1.8;
